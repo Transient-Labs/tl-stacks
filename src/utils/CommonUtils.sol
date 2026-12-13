@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.28;
+pragma solidity 0.8.30;
 
 /// @dev Enum to encapsulate drop phases
 enum DropPhase {
@@ -14,15 +14,21 @@ enum DropPhase {
 enum DropType {
     NOT_CONFIGURED,
     REGULAR,
-    VELOCITY
+    VELOCITY,
+    SELECTABLE
 }
 
 /// @dev Errors for Drops
 interface DropErrors {
     error NotDropAdmin();
     error NotApprovedMintContract();
+    error TokenDoesntExist();
     error InvalidPayoutReceiver();
+    error InvalidRecipient();
+    error OwnershipRenunciationDisabled();
     error InvalidDropSupply();
+    error InvalidDropDuration();
+    error InvalidDecayRate();
     error DropAlreadyConfigured();
     error DropUpdateNotAllowed();
     error InvalidDropType();
@@ -34,4 +40,13 @@ interface DropErrors {
     error CannotMintMoreThanAllowed();
     error IncorrectFunds();
     error ProtocolFeeSplitsTooLarge();
+    error CurrencyMismatch();
+    error PriceTooHigh();
+    error DropRoundChanged();
+    error InvalidProtocolFeeReceiver();
+    error InvalidSellerFeeBps();
+    error NotAllowedForSelectableDrops();
+    error NotSelectableDrop();
+    error IndexOutOfRange();
+    error IndexAlreadyMinted();
 }
