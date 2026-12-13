@@ -1232,6 +1232,7 @@ contract TLStacks721Test is Test, ITLStacks721Events, DropErrors {
     function test_purchaseForSomeoneElseEth(address sender, address recipient) public {
         vm.assume(sender != address(0) && recipient != address(0));
         vm.assume(sender != nftOwner && sender != tl);
+        vm.assume(recipient != address(stacks));
         Drop memory drop = Drop(
             DropType.REGULAR,
             nftOwner,
@@ -1279,6 +1280,7 @@ contract TLStacks721Test is Test, ITLStacks721Events, DropErrors {
     function test_purchaseForSomeoneElseERC20(address sender, address recipient) public {
         vm.assume(sender != address(0) && recipient != address(0));
         vm.assume(sender != nftOwner && sender != tl);
+        vm.assume(recipient != address(stacks));
         Drop memory drop = Drop(
             DropType.REGULAR,
             nftOwner,
