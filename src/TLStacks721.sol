@@ -14,7 +14,7 @@ import {TransferHelper} from "./lib/TransferHelper.sol";
 import {SanctionsCompliance} from "./lib/SanctionsCompliance.sol";
 import {CurrencyAllowlist} from "./lib/CurrencyAllowlist.sol";
 import {DropPhase, DropType, DropErrors} from "./utils/CommonUtils.sol";
-import {Drop, ITLStacks721Events} from "./utils/TLStacks721Utils.sol";
+import {Drop, PackedDrop, ITLStacks721Events} from "./utils/TLStacks721Utils.sol";
 
 /////////////////////////////////////////////////////////////////////
 // TL STACKS 721
@@ -55,7 +55,8 @@ contract TLStacks721 is
     uint256 public protocolFee; // the protocol fee, in eth, to charge the buyer per token on ETH drops
     uint256 public ethSellerFeeBps; // the seller fee, in basis points, taken from the sale on ETH drops
     uint256 public erc20SellerFeeBps; // the seller fee, in basis points, taken from the sale on ERC-20 drops
-    mapping(address nftAddress => Drop) internal _drops; // nft address -> Drop
+    mapping(address nftAddress => PackedDrop) internal _drops; // nft address -> packed Drop (see PackedDrop)
+    mapping(address nftAddress => string) internal _baseUris; // nft address -> drop base uri (kept out of PackedDrop)
     mapping(address nftAddress => mapping(uint256 round => mapping(address user => mapping(DropPhase => uint256))))
         internal _numberMinted; // nft address -> round -> user -> phase -> number minted
     mapping(address nftAddress => uint256) internal _rounds; // nft address -> round
@@ -189,14 +190,15 @@ contract TLStacks721 is
         _validateDropDuration(drop.startTime, drop.presaleDuration, drop.publicDuration);
 
         // check if drop is already configured and live
-        Drop memory mDrop = _drops[nftAddress];
+        Drop memory mDrop = _loadDrop(nftAddress);
         DropPhase mPhase = _getDropPhase(mDrop);
         if (mDrop.dropType != DropType.NOT_CONFIGURED && mPhase != DropPhase.ENDED) {
             revert DropAlreadyConfigured();
         }
 
         // store drop
-        _drops[nftAddress] = drop;
+        _storeDrop(nftAddress, drop);
+        _baseUris[nftAddress] = drop.baseUri;
 
         // increment drop round if drop was previously set
         if (mDrop.dropType != DropType.NOT_CONFIGURED) {
@@ -216,14 +218,14 @@ contract TLStacks721 is
 
         // check pre-conditions
         if (!_isDropAdmin(nftAddress)) revert NotDropAdmin();
-        Drop memory drop = _drops[nftAddress];
+        Drop memory drop = _loadDrop(nftAddress);
         DropPhase mPhase = _getDropPhase(drop);
         if (mPhase == DropPhase.NOT_CONFIGURED || mPhase == DropPhase.ENDED) revert DropUpdateNotAllowed();
         if (!_checkPayoutReceiver(payoutReceiver)) revert InvalidPayoutReceiver();
 
         // set new payout receiver
         drop.payoutReceiver = payoutReceiver;
-        _drops[nftAddress].payoutReceiver = drop.payoutReceiver;
+        _storeDrop(nftAddress, drop);
 
         emit DropUpdated(nftAddress, drop);
     }
@@ -238,13 +240,13 @@ contract TLStacks721 is
 
         // check pre-conditions
         if (!_isDropAdmin(nftAddress)) revert NotDropAdmin();
-        Drop memory drop = _drops[nftAddress];
+        Drop memory drop = _loadDrop(nftAddress);
         DropPhase mPhase = _getDropPhase(drop);
         if (mPhase == DropPhase.NOT_CONFIGURED || mPhase == DropPhase.ENDED) revert DropUpdateNotAllowed();
 
         // set new allowance
         drop.allowance = allowance;
-        _drops[nftAddress].allowance = drop.allowance;
+        _storeDrop(nftAddress, drop);
 
         emit DropUpdated(nftAddress, drop);
     }
@@ -267,7 +269,7 @@ contract TLStacks721 is
 
         // check pre-conditions
         if (!_isDropAdmin(nftAddress)) revert NotDropAdmin();
-        Drop memory drop = _drops[nftAddress];
+        Drop memory drop = _loadDrop(nftAddress);
         DropPhase mPhase = _getDropPhase(drop);
         if (mPhase == DropPhase.NOT_CONFIGURED || mPhase == DropPhase.ENDED) revert DropUpdateNotAllowed();
         if (!_isCurrencyAllowed(currencyAddress)) revert CurrencyNotAllowed();
@@ -276,9 +278,7 @@ contract TLStacks721 is
         drop.currencyAddress = currencyAddress;
         drop.presaleCost = presaleCost;
         drop.publicCost = publicCost;
-        _drops[nftAddress].currencyAddress = drop.currencyAddress;
-        _drops[nftAddress].presaleCost = drop.presaleCost;
-        _drops[nftAddress].publicCost = drop.publicCost;
+        _storeDrop(nftAddress, drop);
 
         emit DropUpdated(nftAddress, drop);
     }
@@ -299,7 +299,7 @@ contract TLStacks721 is
 
         // check pre-conditions
         if (!_isDropAdmin(nftAddress)) revert NotDropAdmin();
-        Drop memory drop = _drops[nftAddress];
+        Drop memory drop = _loadDrop(nftAddress);
         DropPhase mPhase = _getDropPhase(drop);
         if (mPhase == DropPhase.NOT_CONFIGURED || mPhase == DropPhase.ENDED) revert DropUpdateNotAllowed();
         if (drop.dropType == DropType.VELOCITY && presaleDuration != 0) revert NotAllowedForVelocityDrops();
@@ -309,9 +309,7 @@ contract TLStacks721 is
         drop.startTime = startTime;
         drop.presaleDuration = presaleDuration;
         drop.publicDuration = publicDuration;
-        _drops[nftAddress].startTime = drop.startTime;
-        _drops[nftAddress].presaleDuration = drop.presaleDuration;
-        _drops[nftAddress].publicDuration = drop.publicDuration;
+        _storeDrop(nftAddress, drop);
 
         emit DropUpdated(nftAddress, drop);
     }
@@ -330,14 +328,14 @@ contract TLStacks721 is
 
         // check pre-conditions
         if (!_isDropAdmin(nftAddress)) revert NotDropAdmin();
-        Drop memory drop = _drops[nftAddress];
+        Drop memory drop = _loadDrop(nftAddress);
         DropPhase mPhase = _getDropPhase(drop);
         if (mPhase == DropPhase.NOT_CONFIGURED || mPhase == DropPhase.ENDED) revert DropUpdateNotAllowed();
         if (drop.dropType == DropType.VELOCITY) revert NotAllowedForVelocityDrops();
 
         // update merkle root
         drop.presaleMerkleRoot = presaleMerkleRoot;
-        _drops[nftAddress].presaleMerkleRoot = drop.presaleMerkleRoot;
+        _storeDrop(nftAddress, drop);
 
         emit DropUpdated(nftAddress, drop);
     }
@@ -352,7 +350,7 @@ contract TLStacks721 is
 
         // check pre-conditions
         if (!_isDropAdmin(nftAddress)) revert NotDropAdmin();
-        Drop memory drop = _drops[nftAddress];
+        Drop memory drop = _loadDrop(nftAddress);
         DropPhase mPhase = _getDropPhase(drop);
         if (mPhase == DropPhase.NOT_CONFIGURED || mPhase == DropPhase.ENDED) revert DropUpdateNotAllowed();
         if (drop.dropType != DropType.VELOCITY) revert NotAllowedForVelocityDrops();
@@ -360,7 +358,7 @@ contract TLStacks721 is
         // update decay rate
         if (decayRate == type(int256).min) revert InvalidDecayRate();
         drop.decayRate = decayRate;
-        _drops[nftAddress].decayRate = drop.decayRate;
+        _storeDrop(nftAddress, drop);
 
         emit DropUpdated(nftAddress, drop);
     }
@@ -380,7 +378,7 @@ contract TLStacks721 is
 
         // check pre-conditions
         if (!_isDropAdmin(nftAddress)) revert NotDropAdmin();
-        Drop memory drop = _drops[nftAddress];
+        Drop memory drop = _loadDrop(nftAddress);
         DropPhase mPhase = _getDropPhase(drop);
         if (mPhase == DropPhase.NOT_CONFIGURED || mPhase == DropPhase.ENDED) revert DropUpdateNotAllowed();
         if (drop.dropType == DropType.SELECTABLE) revert NotAllowedForSelectableDrops();
@@ -390,8 +388,7 @@ contract TLStacks721 is
         // update supply
         drop.initialSupply = newInitialSupply;
         drop.supply = newInitialSupply - numberMinted;
-        _drops[nftAddress].initialSupply = drop.initialSupply;
-        _drops[nftAddress].supply = drop.supply;
+        _storeDrop(nftAddress, drop);
 
         emit DropUpdated(nftAddress, drop);
     }
@@ -401,6 +398,7 @@ contract TLStacks721 is
 
         // delete the drop
         delete _drops[nftAddress];
+        delete _baseUris[nftAddress];
 
         // clear the number minted round
         _rounds[nftAddress]++;
@@ -546,7 +544,7 @@ contract TLStacks721 is
     /// @param nftAddress The nft contract address
     /// @return Drop The drop for the nft contract and token id
     function getDrop(address nftAddress) external view returns (Drop memory) {
-        return _drops[nftAddress];
+        return _loadDrop(nftAddress);
     }
 
     /// @notice Function to get number minted on a drop for an address, in each phase
@@ -568,7 +566,7 @@ contract TLStacks721 is
     /// @param nftAddress The nft contract address
     /// @return DropPhase The drop phase
     function getDropPhase(address nftAddress) external view returns (DropPhase) {
-        Drop memory drop = _drops[nftAddress];
+        Drop memory drop = _loadDrop(nftAddress);
         return _getDropPhase(drop);
     }
 
@@ -601,7 +599,7 @@ contract TLStacks721 is
     /// @return words The bitmap words of minted indices for the drop
     function getMintedIndices(address nftAddress) external view returns (uint256[] memory words) {
         BitMaps.BitMap storage mintedIndices = _mintedIndices[nftAddress][_rounds[nftAddress]];
-        uint256 numWords = (_drops[nftAddress].initialSupply + 255) >> 8;
+        uint256 numWords = (uint256(_drops[nftAddress].initialSupply) + 255) >> 8;
         words = new uint256[](numWords);
         for (uint256 w = 0; w < numWords; w++) {
             // BitMaps doesn't expose whole words, so read its backing mapping directly
@@ -677,6 +675,51 @@ contract TLStacks721 is
         if (publicDuration > remaining) revert InvalidDropDuration();
     }
 
+    /// @notice Expands a packed drop to the external `Drop` shape
+    function _loadDrop(address nftAddress) internal view returns (Drop memory drop) {
+        PackedDrop storage p = _drops[nftAddress];
+        drop.dropType = p.dropType;
+        drop.payoutReceiver = p.payoutReceiver;
+        drop.initialSupply = p.initialSupply;
+        drop.supply = p.supply;
+        drop.allowance = p.allowance;
+        drop.currencyAddress = p.currencyAddress;
+        drop.startTime = p.startTime;
+        drop.presaleDuration = p.presaleDuration;
+        drop.presaleCost = p.presaleCost;
+        drop.presaleMerkleRoot = p.presaleMerkleRoot;
+        drop.publicDuration = p.publicDuration;
+        drop.publicCost = p.publicCost;
+        drop.decayRate = p.decayRate;
+        drop.baseUri = _baseUris[nftAddress];
+    }
+
+    /// @notice Packs and saves a drop's fixed-size fields, reverting instead of truncating any oversized value
+    function _storeDrop(address nftAddress, Drop memory drop) internal {
+        // the schedule is already bounded to uint64 by `_validateDropDuration`; checked again so a cast can never wrap
+        if (
+            drop.startTime > type(uint64).max || drop.presaleDuration > type(uint64).max
+                || drop.publicDuration > type(uint64).max
+        ) revert InvalidDropDuration();
+        if (drop.initialSupply > type(uint64).max || drop.supply > type(uint64).max) revert SupplyTooLarge();
+        if (drop.presaleCost > type(uint128).max || drop.publicCost > type(uint128).max) revert CostTooLarge();
+        _drops[nftAddress] = PackedDrop({
+            payoutReceiver: drop.payoutReceiver,
+            dropType: drop.dropType,
+            startTime: uint64(drop.startTime),
+            currencyAddress: drop.currencyAddress,
+            presaleDuration: uint64(drop.presaleDuration),
+            publicDuration: uint64(drop.publicDuration),
+            initialSupply: uint64(drop.initialSupply),
+            supply: uint64(drop.supply),
+            allowance: drop.allowance,
+            presaleCost: uint128(drop.presaleCost),
+            publicCost: uint128(drop.publicCost),
+            presaleMerkleRoot: drop.presaleMerkleRoot,
+            decayRate: drop.decayRate
+        });
+    }
+
     /// @notice Internal function to get the drop phase
     /// @param drop The drop in question
     /// @return DropPhase The drop phase enum value
@@ -738,7 +781,7 @@ contract TLStacks721 is
         if (recipient == address(this)) revert InvalidRecipient();
 
         // cache drop
-        drop = _drops[nftAddress];
+        drop = _loadDrop(nftAddress);
         dropPhase = _getDropPhase(drop);
 
         // don't send funds to a payout receiver that has been sanctioned since the drop was configured
@@ -808,20 +851,21 @@ contract TLStacks721 is
             if (drop.decayRate < 0) {
                 uint256 magnitude = uint256(-drop.decayRate);
                 // Check saturation before multiplication so even extreme rates cannot overflow.
-                _drops[nftAddress].publicDuration =
-                    numberToMint > drop.publicDuration / magnitude ? 0 : drop.publicDuration - magnitude * numberToMint;
+                _drops[nftAddress].publicDuration = uint64(
+                    numberToMint > drop.publicDuration / magnitude ? 0 : drop.publicDuration - magnitude * numberToMint
+                ); // bounded by the uint64 schedule
             } else if (drop.decayRate > 0) {
                 uint256 rate = uint256(drop.decayRate);
                 // Stored schedules end at or before uint64.max, so this can't underflow. Extensions cap at that
                 // ceiling (effectively forever); compare before multiplying so even extreme rates cannot overflow.
                 uint256 remaining = type(uint64).max - drop.startTime - drop.presaleDuration - drop.publicDuration;
                 _drops[nftAddress].publicDuration =
-                    drop.publicDuration + (numberToMint > remaining / rate ? remaining : rate * numberToMint);
+                    uint64(drop.publicDuration + (numberToMint > remaining / rate ? remaining : rate * numberToMint)); // bounded by the uint64 schedule
             }
         }
 
         // regular state (applicable to all types of drops)
-        _drops[nftAddress].supply -= numberToMint;
+        _drops[nftAddress].supply = uint64(drop.supply - numberToMint); // numberToMint <= supply was checked
         _numberMinted[nftAddress][round][recipient][phase] += numberToMint;
     }
 

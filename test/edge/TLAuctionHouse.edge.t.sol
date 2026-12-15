@@ -529,7 +529,7 @@ contract TLAuctionHouseEdgeTest is Test {
         assertEq(address(payee).balance, 0);
         assertEq(ah.claimableFunds(address(payee), address(0)), 1 ether);
         payee.bid{value: 2 ether}(ah, address(nft), TOKEN, lid);
-        ah.setPayoutGasLimit(500_000);
+        ah.setPayoutGasLimit(2_000_000); // 12 fresh slots in the payee; EIP-8037 state gas needs ~1.2M+
         _bid(bidder2, 3 ether, lid);
         assertEq(address(payee).balance, 2 ether);
         assertEq(payee.receipts(11), 2 ether + 11);
@@ -592,7 +592,7 @@ contract TLAuctionHouseEdgeTest is Test {
     }
 
     function test_payoutGasLimit_raisedAllowancePaysStorageWritingReceivers() public {
-        ah.setPayoutGasLimit(1e6);
+        ah.setPayoutGasLimit(2e6); // 12 fresh slots per payee; EIP-8037 state gas needs ~1.2M+
         StorageWritingPayee protocolPayee = new StorageWritingPayee();
         StorageWritingPayee royaltyPayee = new StorageWritingPayee();
         StorageWritingPayee sellerPayee = new StorageWritingPayee();
@@ -1046,7 +1046,7 @@ contract TLAuctionHouseEdgeTest is Test {
 
     /// @dev HEX-018: a representable percentage must not overflow before division.
     function testFuzz_highUnitProtocolFee(uint256 value, bool fixedPrice) public {
-        value = bound(value, type(uint256).max / 2, type(uint256).max);
+        value = bound(value, type(uint128).max / 2, type(uint128).max); // prices and bids are stored as uint128
         ah.setProtocolFeeSettings(feeReceiver, 500);
         ah.setRoyaltyLookup(address(0));
         vm.prank(creator);
@@ -1074,7 +1074,7 @@ contract TLAuctionHouseEdgeTest is Test {
 
     /// @dev HEX-018: quote and settlement share a full-precision aggregate royalty cap.
     function testFuzz_highUnitRoyaltyCap(uint256 value) public {
-        value = bound(value, type(uint256).max / 2, type(uint256).max);
+        value = bound(value, type(uint128).max / 2, type(uint128).max); // prices and bids are stored as uint128
         ah.setProtocolFeeSettings(feeReceiver, 500);
         _setRoyalty(royaltyLookup, royalty0, 5_000);
 

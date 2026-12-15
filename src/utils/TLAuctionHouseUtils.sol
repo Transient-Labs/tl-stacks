@@ -32,6 +32,32 @@ struct Listing {
 
 /// @dev The ListingConfig struct contains the seller-provided parameters used to create or update a listing
 /// @dev `recipient` is only used for private sales, where it is the address that will receive the nft
+/// @dev Storage-only layout for a listing: 6 slots instead of 12. Never exposed externally; it is expanded back
+///      to the unpacked `Listing` for every getter and event so the ABI is unchanged.
+///      `buyer` holds the seller-chosen recipient for PRIVATE_SALE listings and the highest bidder (who is always
+///      also the recipient) for every other listing type, so `recipient` and `highestBidder` share one slot.
+struct PackedListing {
+    // slot 0
+    address seller;
+    ListingType type_;
+    bool zeroProtocolFee;
+    uint40 openTime;
+    uint40 duration;
+    // slot 1
+    address payoutReceiver;
+    uint40 startTime;
+    uint56 id;
+    // slot 2
+    address currencyAddress;
+    // slot 3
+    address buyer;
+    // slot 4
+    uint128 reservePrice;
+    uint128 buyNowPrice;
+    // slot 5
+    uint128 highestBid;
+}
+
 struct ListingConfig {
     address nftAddress;
     uint256 tokenId;

@@ -25,6 +25,14 @@ contract RoyaltyLookup is Ownable, IRoyaltyLookup {
     IRoyaltyEngineV1 public royaltyEngine;
 
     /////////////////////////////////////////////////////////////////////
+    // ERRORS
+    /////////////////////////////////////////////////////////////////////
+
+    /// @dev A royalty source ran out of gas because the caller supplied too little (HEX-001). Reverting keeps a
+    ///      starved lookup from being read as "no royalty"; the auction house bubbles this up.
+    error InsufficientGasForRoyalty();
+
+    /////////////////////////////////////////////////////////////////////
     // CONSTRUCTOR
     /////////////////////////////////////////////////////////////////////
 
@@ -40,11 +48,14 @@ contract RoyaltyLookup is Ownable, IRoyaltyLookup {
         returns (address payable[] memory recipients, uint256[] memory amounts)
     {
         if (address(royaltyEngine).code.length != 0) {
+            uint256 gasBefore = gasleft();
             try royaltyEngine.getRoyalty(nftAddress, tokenId, value) returns (
                 address payable[] memory r, uint256[] memory a
             ) {
                 if (_hasPayableRoyalty(r, a, msg.sender)) return (r, a);
-            } catch {}
+            } catch {
+                _revertIfStarved(gasBefore);
+            }
         }
         return _getERC2981RoyaltyInfo(nftAddress, tokenId, value);
     }
@@ -56,11 +67,14 @@ contract RoyaltyLookup is Ownable, IRoyaltyLookup {
         returns (address payable[] memory recipients, uint256[] memory amounts)
     {
         if (address(royaltyEngine).code.length != 0) {
+            uint256 gasBefore = gasleft();
             try royaltyEngine.getRoyaltyView(nftAddress, tokenId, value) returns (
                 address payable[] memory r, uint256[] memory a
             ) {
                 if (_hasPayableRoyalty(r, a, msg.sender)) return (r, a);
-            } catch {}
+            } catch {
+                _revertIfStarved(gasBefore);
+            }
         }
         return _getERC2981RoyaltyInfo(nftAddress, tokenId, value);
     }
@@ -107,11 +121,21 @@ contract RoyaltyLookup is Ownable, IRoyaltyLookup {
         // make sure nft address is not an EOA
         if (nftAddress.code.length == 0) return (recipients, amounts);
 
+        uint256 gasBefore = gasleft();
         try IERC2981(nftAddress).royaltyInfo(tokenId, value) returns (address r, uint256 a) {
             recipients = new address payable[](1);
             amounts = new uint256[](1);
             recipients[0] = payable(r);
             amounts[0] = a;
-        } catch {}
+        } catch {
+            _revertIfStarved(gasBefore);
+        }
+    }
+
+    /// @notice Reverts if a failed external call looks like it ran out of the gas it was forwarded
+    /// @dev Under EIP-150 a callee gets at most 63/64 of the remaining gas, so a callee that used all of it leaves
+    ///      this frame with about `gasBefore / 64`. Genuine reverts return far more and still fall through.
+    function _revertIfStarved(uint256 gasBefore) internal view {
+        if (gasleft() <= gasBefore / 63) revert InsufficientGasForRoyalty();
     }
 }
