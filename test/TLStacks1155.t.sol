@@ -398,6 +398,9 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         uint256 publicDuration,
         uint256 publicCost
     ) public {
+        supply = bound(supply, 0, type(uint64).max); // stored packed (see PackedDrop / PackedListing)
+        presaleCost = bound(presaleCost, 0, type(uint128).max); // stored packed (see PackedDrop / PackedListing)
+        publicCost = bound(publicCost, 0, type(uint128).max); // stored packed (see PackedDrop / PackedListing)
         presaleDuration = bound(presaleDuration, 0, type(uint64).max - block.timestamp);
         publicDuration = bound(publicDuration, 0, type(uint64).max - block.timestamp - presaleDuration);
         address currencyAddress = useEth ? address(0) : address(coin);
@@ -448,6 +451,8 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         uint256 publicCost,
         int256 decayRate
     ) public {
+        supply = bound(supply, 0, type(uint64).max); // stored packed (see PackedDrop / PackedListing)
+        publicCost = bound(publicCost, 0, type(uint128).max); // stored packed (see PackedDrop / PackedListing)
         vm.assume(decayRate != type(int256).min); // rejected explicitly by edge regressions
 
         publicDuration = bound(publicDuration, 0, type(uint64).max - block.timestamp);
@@ -546,6 +551,8 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
 
     /// @dev test updating drop prices
     function test_updateDropPrices(address currencyAddress, uint256 presaleCost, uint256 publicCost) public {
+        presaleCost = bound(presaleCost, 0, type(uint128).max); // stored packed (see PackedDrop / PackedListing)
+        publicCost = bound(publicCost, 0, type(uint128).max); // stored packed (see PackedDrop / PackedListing)
         vm.assume(currencyAddress != address(0) && currencyAddress != address(coin));
         Drop memory drop = Drop(
             DropType.REGULAR, nftOwner, 10, 10, 1, address(0), block.timestamp, 0, 0, bytes32(0), 1000, 1 ether, 0

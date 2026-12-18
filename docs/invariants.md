@@ -413,7 +413,7 @@ On-chain: **No**
 
 **Caller side** — `TLAuctionHouse._quoteRoyalties` calls `royaltyLookup.getRoyalty(nft, tokenId, value)` after the listing is deleted and before `_transferNft`.
 
-**Callee side** — `RoyaltyLookup.getRoyalty` — when `royaltyEngine` has code and returns a payable schedule, the return value is the engine's arrays; otherwise it is the direct ERC-2981 result. `RoyaltyLookup.setRoyaltyEngine` and `TLAuctionHouse.setRoyaltyLookup` replace that source with no check against live listings.
+**Callee side** — `RoyaltyLookup.getRoyalty` returns the NFT's direct ERC-2981 result. `TLAuctionHouse.setRoyaltyLookup` and `setMinRoyaltyLookupGas` change the source and its minimum gas with no check against live listings, and the NFT's `royaltyInfo` can change at any time.
 
 **If violated** — Recipients and pre-cap amounts at settlement differ from the quote a bidder could have read earlier.
 
@@ -427,7 +427,7 @@ On-chain: **No**
 
 **Caller side** — `TLAuctionHouse._quoteRoyalties` passes the arrays `getRoyalty` returned to `_capRoyalties`, which trusts them and then caps them (`I-14`).
 
-**Callee side** — `RoyaltyLookup.getRoyalty` and `getRoyaltyView` prefer correctly shaped engine schedules with at least one nonzero amount to a nonzero recipient other than the caller in the first `MAX_ROYALTY_RECIPIENTS` entries. Missing/codeless/reverting/mismatched engine schedules, and schedules with nothing payable inside that limit after the caller filter, fall back to direct ERC-2981. A reverting `royaltyInfo` yields empty arrays; a malformed successful response reverts the helper, which the auction house catches as no royalty. The auction house does not call `royaltyInfo` itself, and a reverting helper results in no royalty. Selection precedes the auction house's remaining amount cap, so nonzero engine royalties can still differ from direct royalties.
+**Callee side** — `RoyaltyLookup.getRoyalty` and `getRoyaltyView` return the NFT's `royaltyInfo` as a one-entry schedule, and nothing else. A reverting `royaltyInfo`, or one that fails for any other reason (including burning all forwarded gas), yields empty arrays; a malformed successful response reverts the helper, which the auction house catches as no royalty. The auction house does not call `royaltyInfo` itself, forwards all remaining gas to the helper after reverting with `InsufficientGasForRoyalty` if at least `minRoyaltyLookupGas` cannot be forwarded (HEX-001), and a reverting helper results in no royalty.
 
 **If violated** — The auction house caps and pays a schedule that did not come from the token's `royaltyInfo`.
 

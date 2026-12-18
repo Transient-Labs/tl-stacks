@@ -32,6 +32,33 @@ struct Drop {
     int256 decayRate;
 }
 
+/// @dev Storage-only layout for a drop: 7 slots instead of 13. Never exposed externally; it is expanded back to the
+///      unpacked `Drop` for every getter and event so the ABI is unchanged. Schedule fields use uint64 (the range
+///      `_validateDropDuration` already enforced), supplies uint64, prices uint128. `allowance` and `decayRate` keep
+///      full width so no existing value (e.g. an "unlimited" allowance of type(uint256).max) is rejected.
+struct PackedDrop {
+    // slot 0
+    address payoutReceiver;
+    DropType dropType;
+    uint64 startTime;
+    // slot 1
+    address currencyAddress;
+    uint64 presaleDuration;
+    // slot 2
+    uint64 publicDuration;
+    uint64 initialSupply;
+    uint64 supply;
+    // slot 3
+    uint256 allowance;
+    // slot 4
+    uint128 presaleCost;
+    uint128 publicCost;
+    // slot 5
+    bytes32 presaleMerkleRoot;
+    // slot 6 (zero, so free to write, unless the drop is a velocity drop)
+    int256 decayRate;
+}
+
 interface ITLStacks1155Events {
     event ProtocolFeeUpdated(
         address indexed newProtocolFeeReceiver,

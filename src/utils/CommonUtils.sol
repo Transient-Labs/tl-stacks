@@ -49,4 +49,6 @@ interface DropErrors {
     error NotSelectableDrop();
     error IndexOutOfRange();
     error IndexAlreadyMinted();
+    error SupplyTooLarge(); // drop supplies are stored as uint64
+    error CostTooLarge(); // drop prices are stored as uint128
 }

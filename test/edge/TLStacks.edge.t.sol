@@ -405,7 +405,7 @@ contract TLStacks721EdgeTest is Test, DropErrors {
 
     /// @dev HEX-034: regular and selectable purchases support representable fees at high raw token values.
     function testFuzz_highUnitSellerFee(uint256 cost, bool selectable) public {
-        cost = bound(cost, type(uint256).max / 2, type(uint256).max);
+        cost = bound(cost, type(uint128).max / 2, type(uint128).max); // drop prices are stored as uint128
         MockERC20 coin = new MockERC20(buyer);
         stacks.setCurrencyAllowed(address(coin), true);
         Drop memory drop = _drop(selectable ? DropType.SELECTABLE : DropType.REGULAR, 1, cost, 0);
@@ -797,7 +797,7 @@ contract TLStacks1155EdgeTest is Test, DropErrors {
 
     /// @dev HEX-034: a representable seller fee must not overflow its intermediate multiplication.
     function testFuzz_highUnitSellerFee(uint256 cost) public {
-        cost = bound(cost, type(uint256).max / 2, type(uint256).max);
+        cost = bound(cost, type(uint128).max / 2, type(uint128).max); // drop prices are stored as uint128
         MockERC20 coin = new MockERC20(buyer);
         address feeReceiver = stacks.protocolFeeReceiver();
         stacks.setProtocolFeeSettings(feeReceiver, 0, 0, 500);

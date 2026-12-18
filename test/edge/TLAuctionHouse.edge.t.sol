@@ -353,80 +353,38 @@ contract TLAuctionHouseEdgeTest is Test {
         assertTrue(found, "listing event missing");
     }
 
-    /// @dev End-to-end royalty resolution through the real `RoyaltyLookup`, with a scriptable engine:
-    ///      0 engine reverts, 1 auction-house lookup unset, 2 empty schedule, 3 zero amount, 4 mismatched arrays,
-    ///      5 payable engine schedule, 6 engine and NFT both revert, 7 nonzero amount only to the zero address
+    /// @dev End-to-end royalty resolution through the real RoyaltyLookup, which reads only the NFT's ERC-2981:
+    ///      0 direct royalty paid, 1 auction-house lookup unset, 2 NFT royaltyInfo reverts
     function testFuzz_royaltyResolutionModes(uint8 mode) public {
-        mode = uint8(bound(mode, 0, 7));
-        RoyaltyLookup helper = new RoyaltyLookup(address(this));
-        MockRoyaltyLookup engine = new MockRoyaltyLookup(); // same selectors as IRoyaltyEngineV1
-        helper.setRoyaltyEngine(address(engine));
-        ah.setRoyaltyLookup(address(helper));
-        if (mode == 0 || mode == 6) {
-            engine.setShouldRevert(true);
-        } else if (mode == 1) {
+        mode = uint8(bound(mode, 0, 2));
+        ah.setRoyaltyLookup(address(new RoyaltyLookup()));
+        if (mode == 1) {
             ah.setRoyaltyLookup(address(0));
-        } else {
-            address payable[] memory r = new address payable[](mode == 2 ? 0 : 1);
-            uint256[] memory a = new uint256[](mode == 4 ? 0 : r.length);
-            if (r.length != 0 && mode != 7) r[0] = payable(royalty0);
-            if (mode == 5 || mode == 7) a[0] = 500;
-            engine.setSchedule(r, a, true);
-        }
-        if (mode == 6) {
+        } else if (mode == 2) {
             vm.mockCallRevert(
                 address(nft), abi.encodeWithSignature("royaltyInfo(uint256,uint256)", TOKEN, 1 ether), "unsupported"
             );
         }
         (address payable[] memory r, uint256[] memory a) = ah.getRoyalty(address(nft), TOKEN, 1 ether);
-        uint256 royalty = mode == 1 || mode == 6 ? 0 : mode == 5 ? 0.05 ether : 0.1 ether;
+        uint256 royalty = mode == 0 ? 0.1 ether : 0;
         if (royalty == 0) {
             assertEq(a.length, 0);
         } else {
             assertEq(a[0], royalty);
-            assertEq(r[0], mode == 5 ? royalty0 : creator);
+            assertEq(r[0], creator);
         }
         uint256 lid = _listEth(ListingType.RESERVE_AUCTION, 1 ether, 1 hours);
         _bid(bidder1, 1 ether, lid);
         _settle();
-        assertEq(creator.balance + royalty0.balance, royalty);
+        assertEq(creator.balance, royalty);
         assertEq(payout.balance, 0.99 ether - royalty);
-    }
-
-    function test_filteredEngineRoyaltyWithLatePayeeFallsBackToERC2981() public {
-        RoyaltyLookup helper = new RoyaltyLookup(address(this));
-        MockRoyaltyLookup engine = new MockRoyaltyLookup();
-        helper.setRoyaltyEngine(address(engine));
-        ah.setRoyaltyLookup(address(helper));
-
-        uint256 length = ah.MAX_ROYALTY_RECIPIENTS() + 1;
-        address payable[] memory recipients = new address payable[](length);
-        uint256[] memory amounts = new uint256[](length);
-        recipients[0] = payable(address(ah));
-        amounts[0] = 500;
-        recipients[length - 1] = payable(royalty0);
-        amounts[length - 1] = 500;
-        engine.setSchedule(recipients, amounts, true);
-
-        (recipients, amounts) = ah.getRoyalty(address(nft), TOKEN, 1 ether);
-        assertEq(recipients.length, 1);
-        assertEq(recipients[0], creator);
-        assertEq(amounts[0], 0.1 ether);
-
-        uint256 lid = _listEth(ListingType.RESERVE_AUCTION, 1 ether, 1 hours);
-        _bid(bidder1, 1 ether, lid);
-        _settle();
-
-        assertEq(creator.balance, 0.1 ether);
-        assertEq(royalty0.balance, 0);
-        assertEq(payout.balance, 0.89 ether);
     }
 
     /// @dev Malformed direct `royaltyInfo` responses revert the helper, which the auction house catches: the sale
     ///      completes with no royalty instead of reverting
     function testFuzz_malformedRoyaltyResponsesDoNotBlockSales(uint8 mode, bool auction) public {
         mode = uint8(bound(mode, 0, 3));
-        ah.setRoyaltyLookup(address(new RoyaltyLookup(address(this))));
+        ah.setRoyaltyLookup(address(new RoyaltyLookup()));
         MalformedRoyaltyNFT token = new MalformedRoyaltyNFT();
         token.setMode(mode);
         token.mint(seller, 1);
@@ -529,7 +487,7 @@ contract TLAuctionHouseEdgeTest is Test {
         assertEq(address(payee).balance, 0);
         assertEq(ah.claimableFunds(address(payee), address(0)), 1 ether);
         payee.bid{value: 2 ether}(ah, address(nft), TOKEN, lid);
-        ah.setPayoutGasLimit(500_000);
+        ah.setPayoutGasLimit(2_000_000); // 12 fresh slots in the payee; EIP-8037 state gas needs ~1.2M+
         _bid(bidder2, 3 ether, lid);
         assertEq(address(payee).balance, 2 ether);
         assertEq(payee.receipts(11), 2 ether + 11);
@@ -592,7 +550,7 @@ contract TLAuctionHouseEdgeTest is Test {
     }
 
     function test_payoutGasLimit_raisedAllowancePaysStorageWritingReceivers() public {
-        ah.setPayoutGasLimit(1e6);
+        ah.setPayoutGasLimit(2e6); // 12 fresh slots per payee; EIP-8037 state gas needs ~1.2M+
         StorageWritingPayee protocolPayee = new StorageWritingPayee();
         StorageWritingPayee royaltyPayee = new StorageWritingPayee();
         StorageWritingPayee sellerPayee = new StorageWritingPayee();
@@ -927,38 +885,6 @@ contract TLAuctionHouseEdgeTest is Test {
         assertEq(royalty1.balance, 1 ether, "new schedule not paid at the cap");
     }
 
-    /// @dev X-3 (not enforced on-chain): once an engine is set, RoyaltyLookup returns the engine's schedule and
-    ///      ignores the token's ERC-2981 royalty; an engine without code means no royalties at all
-    function test_X3_engineOverridesERC2981() public {
-        RoyaltyLookup rl = new RoyaltyLookup(address(this));
-        ah.setRoyaltyLookup(address(rl));
-        (, uint256[] memory amounts2981) = ah.getRoyalty(address(nft), TOKEN, 10 ether);
-        assertEq(amounts2981[0], 1 ether, "ERC-2981 default royalty");
-
-        MockRoyaltyLookup engine = new MockRoyaltyLookup();
-        _setRoyalty(engine, royalty1, 200);
-        rl.setRoyaltyEngine(address(engine));
-
-        uint256 lid = _listEth(ListingType.RESERVE_AUCTION, 0, 1 days);
-        _bid(bidder1, 10 ether, lid);
-        _settle();
-        assertEq(royalty1.balance, 0.2 ether, "engine schedule not paid");
-        assertEq(creator.balance, 0, "ERC-2981 receiver paid despite engine");
-    }
-
-    /// @dev X-3: an engine address with no code yields no royalties, so the seller keeps the royalty share
-    function test_codelessEngineFallsBackToDirectRoyalties() public {
-        RoyaltyLookup rl = new RoyaltyLookup(address(this));
-        rl.setRoyaltyEngine(makeAddr("not a contract"));
-        ah.setRoyaltyLookup(address(rl));
-
-        uint256 lid = _listEth(ListingType.RESERVE_AUCTION, 0, 1 days);
-        _bid(bidder1, 10 ether, lid);
-        _settle();
-        assertEq(creator.balance, 1 ether);
-        assertEq(payout.balance, 9 ether - feeReceiver.balance);
-    }
-
     /////////////////////////////////////////////////////////////////////
     // ALLOWLIST, SANCTIONS, SELF-BIDS, ZERO PRICE
     /////////////////////////////////////////////////////////////////////
@@ -1046,7 +972,7 @@ contract TLAuctionHouseEdgeTest is Test {
 
     /// @dev HEX-018: a representable percentage must not overflow before division.
     function testFuzz_highUnitProtocolFee(uint256 value, bool fixedPrice) public {
-        value = bound(value, type(uint256).max / 2, type(uint256).max);
+        value = bound(value, type(uint128).max / 2, type(uint128).max); // prices and bids are stored as uint128
         ah.setProtocolFeeSettings(feeReceiver, 500);
         ah.setRoyaltyLookup(address(0));
         vm.prank(creator);
@@ -1074,7 +1000,7 @@ contract TLAuctionHouseEdgeTest is Test {
 
     /// @dev HEX-018: quote and settlement share a full-precision aggregate royalty cap.
     function testFuzz_highUnitRoyaltyCap(uint256 value) public {
-        value = bound(value, type(uint256).max / 2, type(uint256).max);
+        value = bound(value, type(uint128).max / 2, type(uint128).max); // prices and bids are stored as uint128
         ah.setProtocolFeeSettings(feeReceiver, 500);
         _setRoyalty(royaltyLookup, royalty0, 5_000);
 

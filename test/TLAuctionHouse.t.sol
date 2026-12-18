@@ -138,7 +138,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
 
     function setUp() public {
         cl = new CreatorLookup();
-        rl = new RoyaltyLookup(address(this));
+        rl = new RoyaltyLookup();
         ah = new TLAuctionHouse(address(this), address(0));
         basis = ah.BASIS();
         ah.setProtocolFeeSettings(tl, feePerc);
@@ -444,11 +444,13 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     function test_list_scheduledAuction(
         address payoutReceiver,
         address currencyAddress,
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint256 duration,
         uint256 buyNowPrice
     ) public {
+        reservePrice = bound(reservePrice, 0, type(uint128).max); // prices are stored as uint128
+        buyNowPrice = bound(buyNowPrice, 0, type(uint128).max);
         // limit inputs
         vm.assume(payoutReceiver != address(0) && payoutReceiver != address(ah));
         duration = bound(duration, 0, ah.MAX_AUCTION_DURATION());
@@ -512,11 +514,13 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     function test_list_reserveAuction(
         address payoutReceiver,
         address currencyAddress,
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint256 duration,
         uint256 buyNowPrice
     ) public {
+        reservePrice = bound(reservePrice, 0, type(uint128).max); // prices are stored as uint128
+        buyNowPrice = bound(buyNowPrice, 0, type(uint128).max);
         // limit inputs
         vm.assume(payoutReceiver != address(0) && payoutReceiver != address(ah));
         duration = bound(duration, 0, ah.MAX_AUCTION_DURATION());
@@ -580,16 +584,18 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     function test_list_reserveAuctionPlusBuyNow(
         address payoutReceiver,
         address currencyAddress,
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint256 duration,
         uint256 buyNowPrice
     ) public {
+        reservePrice = bound(reservePrice, 0, type(uint128).max); // prices are stored as uint128
+        buyNowPrice = bound(buyNowPrice, 0, type(uint128).max);
         // limit inputs
         vm.assume(payoutReceiver != address(0) && payoutReceiver != address(ah));
         duration = bound(duration, 0, ah.MAX_AUCTION_DURATION());
-        reservePrice = bound(reservePrice, 0, type(uint256).max - 1);
-        buyNowPrice = bound(buyNowPrice, reservePrice + 1, type(uint256).max);
+        reservePrice = bound(reservePrice, 0, type(uint128).max - 1);
+        buyNowPrice = bound(buyNowPrice, reservePrice + 1, type(uint128).max);
         ah.setCurrencyAllowed(currencyAddress, true);
 
         // list
@@ -650,11 +656,13 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     function test_list_buyNow(
         address payoutReceiver,
         address currencyAddress,
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint256 duration,
         uint256 buyNowPrice
     ) public {
+        reservePrice = bound(reservePrice, 0, type(uint128).max); // prices are stored as uint128
+        buyNowPrice = bound(buyNowPrice, 0, type(uint128).max);
         // limit inputs
         vm.assume(payoutReceiver != address(0) && payoutReceiver != address(ah));
         duration = bound(duration, 0, ah.MAX_AUCTION_DURATION());
@@ -749,11 +757,13 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     function test_delist_scheduledAuction(
         address payoutReceiver,
         address currencyAddress,
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint256 duration,
         uint256 buyNowPrice
     ) public {
+        reservePrice = bound(reservePrice, 0, type(uint128).max); // prices are stored as uint128
+        buyNowPrice = bound(buyNowPrice, 0, type(uint128).max);
         // limit inputs
         vm.assume(payoutReceiver != address(0) && payoutReceiver != address(ah));
         duration = bound(duration, 0, ah.MAX_AUCTION_DURATION());
@@ -799,11 +809,13 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     function test_delist_reserveAuction(
         address payoutReceiver,
         address currencyAddress,
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint256 duration,
         uint256 buyNowPrice
     ) public {
+        reservePrice = bound(reservePrice, 0, type(uint128).max); // prices are stored as uint128
+        buyNowPrice = bound(buyNowPrice, 0, type(uint128).max);
         // limit inputs
         vm.assume(payoutReceiver != address(0) && payoutReceiver != address(ah));
         duration = bound(duration, 0, ah.MAX_AUCTION_DURATION());
@@ -849,16 +861,18 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     function test_delist_reserveAuctionPlusBuyNow(
         address payoutReceiver,
         address currencyAddress,
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint256 duration,
         uint256 buyNowPrice
     ) public {
+        reservePrice = bound(reservePrice, 0, type(uint128).max); // prices are stored as uint128
+        buyNowPrice = bound(buyNowPrice, 0, type(uint128).max);
         // limit inputs
         vm.assume(payoutReceiver != address(0) && payoutReceiver != address(ah));
         duration = bound(duration, 0, ah.MAX_AUCTION_DURATION());
-        reservePrice = bound(reservePrice, 0, type(uint256).max - 1);
-        buyNowPrice = bound(buyNowPrice, reservePrice + 1, type(uint256).max);
+        reservePrice = bound(reservePrice, 0, type(uint128).max - 1);
+        buyNowPrice = bound(buyNowPrice, reservePrice + 1, type(uint128).max);
         ah.setCurrencyAllowed(currencyAddress, true);
 
         // list & delist
@@ -901,11 +915,13 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     function test_delist_buyNow(
         address payoutReceiver,
         address currencyAddress,
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint256 duration,
         uint256 buyNowPrice
     ) public {
+        reservePrice = bound(reservePrice, 0, type(uint128).max); // prices are stored as uint128
+        buyNowPrice = bound(buyNowPrice, 0, type(uint128).max);
         // limit inputs
         vm.assume(payoutReceiver != address(0) && payoutReceiver != address(ah));
         duration = bound(duration, 0, ah.MAX_AUCTION_DURATION());
@@ -1402,7 +1418,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_eth_scheduledAuction_primarySale_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -1491,7 +1507,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_eth_scheduledAuction_primarySale_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -1583,7 +1599,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_eth_scheduledAuction_secondarySale_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -1672,7 +1688,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_eth_scheduledAuction_secondarySale_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -1763,7 +1779,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
         _settle_auction(address(nft), 3);
     }
 
-    function test_eth_reserveAuction_primarySale_royaltyLookup(uint64 startDelay, uint256 reservePrice, uint64 duration)
+    function test_eth_reserveAuction_primarySale_royaltyLookup(uint32 startDelay, uint256 reservePrice, uint64 duration)
         public
     {
         // limit fuzz variables
@@ -1851,7 +1867,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_eth_reserveAuction_primarySale_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -1943,7 +1959,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_eth_reserveAuction_secondarySale_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -2032,7 +2048,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_eth_reserveAuction_secondarySale_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -2124,7 +2140,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_eth_reserveAuctionPlusBuyNow_primarySale_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -2213,7 +2229,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_eth_reserveAuctionPlusBuyNow_primarySale_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -2305,7 +2321,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_eth_reserveAuctionPlusBuyNow_secondarySale_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -2394,7 +2410,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_eth_reserveAuctionPlusBuyNow_secondarySale_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -2670,7 +2686,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_erc20_scheduledAuction_primarySale_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -2765,7 +2781,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_erc20_scheduledAuction_primarySale_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -2863,7 +2879,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_erc20_scheduledAuction_secondarySale_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -2958,7 +2974,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_erc20_scheduledAuction_secondarySale_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -3056,7 +3072,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_erc20_reserveAuction_primarySale_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -3151,7 +3167,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_erc20_reserveAuction_primarySale_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -3249,7 +3265,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_erc20_reserveAuction_secondarySale_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -3344,7 +3360,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_erc20_reserveAuction_secondarySale_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -3442,7 +3458,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_erc20_reserveAuctionPlusBuyNow_primarySale_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -3537,7 +3553,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_erc20_reserveAuctionPlusBuyNow_primarySale_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -3635,7 +3651,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_erc20_reserveAuctionPlusBuyNow_secondarySale_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -3730,7 +3746,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_erc20_reserveAuctionPlusBuyNow_secondarySale_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 reservePrice,
         uint64 duration
     ) public {
@@ -4329,7 +4345,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_reservePlusBuyNow_eth_primary_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -4433,7 +4449,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_reservePlusBuyNow_eth_primary_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -4540,7 +4556,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_reservePlusBuyNow_eth_secondary_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -4645,7 +4661,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_reservePlusBuyNow_eth_secondary_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -4753,7 +4769,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_buyNow_eth_primary_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -4848,7 +4864,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_buyNow_eth_primary_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -4946,7 +4962,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_buyNow_eth_secondary_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -5042,7 +5058,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_buyNow_eth_secondary_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -5334,7 +5350,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_reservePlusBuyNow_erc20_primary_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -5443,7 +5459,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_reservePlusBuyNow_erc20_primary_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -5555,7 +5571,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_reservePlusBuyNow_erc20_secondary_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -5665,7 +5681,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_reservePlusBuyNow_erc20_secondary_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -5778,7 +5794,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_buyNow_erc20_primary_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -5886,7 +5902,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_buyNow_erc20_primary_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -5996,7 +6012,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_buyNow_erc20_secondary_royaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -6104,7 +6120,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     }
 
     function test_buyNow_erc20_secondary_noRoyaltyLookup(
-        uint64 startDelay,
+        uint32 startDelay,
         uint256 buyNowPrice,
         address buyer,
         address recipient
@@ -6421,7 +6437,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
         // the auction unwinds after the grace period without calling the nft
         vm.warp(l.startTime + l.duration + ah.SETTLEMENT_GRACE_PERIOD() + 1);
         vm.prank(chris);
-        ah.cancelUnsettledAuction{gas: 300_000}(address(bad), 1);
+        ah.cancelUnsettledAuction{gas: 1_000_000}(address(bad), 1); // headroom for EIP-8037 state gas (two fresh credit slots)
         assertEq(ah.claimableFunds(chris, address(0)), 1 ether);
         assertEq(ah.claimableNft(address(bad), 1), ben);
     }
@@ -7014,7 +7030,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
             vm.expectEmit(true, true, true, true);
             emit ListingCanceled(chris, address(bad), 1, l);
             vm.prank(chris);
-            ah.cancelUnsettledAuction{gas: 300_000}(address(bad), 1);
+            ah.cancelUnsettledAuction{gas: 1_000_000}(address(bad), 1); // headroom for EIP-8037 state gas (two fresh credit slots)
 
             // seller and protocol not paid, bidder refund is claimableFunds, nft held for seller
             assertEq(anon.balance, anonPrevBalance);
@@ -7240,7 +7256,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
         assertEq(ah.getListing(address(nft), 2).recipient, address(0));
     }
 
-    function test_privateSale_eth_secondary(uint64 startDelay, uint256 price, address payer) public {
+    function test_privateSale_eth_secondary(uint32 startDelay, uint256 price, address payer) public {
         // limit fuzz variables
         price = bound(price, 0, 500 ether);
         vm.assume(payer != ben && payer != tl && payer != anon && payer != david && payer != address(0));
