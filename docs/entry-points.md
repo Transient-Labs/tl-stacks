@@ -14,7 +14,7 @@ Inherited `Ownable` / `Ownable2Step` functions are included. They are not declar
 
 `constructor` → `setProtocolFeeSettings()` → `setCurrencyAllowed()` → `setSanctionsOracle()` → `transferOwnership()` → `acceptOwnership()`
 
-Auction house also: `setCreatorLookup()` → `setRoyaltyLookup()`. `RoyaltyLookup`: `setRoyaltyEngine()`.
+Auction house also: `setCreatorLookup()` → `setRoyaltyLookup()` → `setMinRoyaltyLookupGas()` (optional). `RoyaltyLookup` has no setup.
 
 ### Seller (auction)
 
@@ -159,10 +159,10 @@ NFT grants `APPROVED_MINT_CONTRACT`; caller is the NFT `owner` or `ADMIN_ROLE`
 
 | Aspect | Detail |
 |--------|--------|
-| Visibility | external |
-| Caller | Anyone (auction house calls it during settlement) |
+| Visibility | external view |
+| Caller | Anyone (auction house calls it during settlement, with all remaining gas) |
 | Parameters | `nftAddress`, `tokenId`, `value` (user-controlled) |
-| Call chain | `→ IRoyaltyEngineV1.getRoyalty()` when `royaltyEngine` has code; `→ IERC2981.royaltyInfo()` when there is no engine or its schedule fails or pays nothing |
+| Call chain | `→ IERC2981.royaltyInfo()` on the NFT; empty schedule if it has no code or the call fails |
 | State modified | None |
 | Value flow | None |
 | Reentrancy guard | no |
@@ -212,6 +212,7 @@ Drop admin means `msg.sender` equals the NFT contract's `owner()` or holds `ADMI
 | Contract | Function | Parameters | State Modified |
 |----------|----------|------------|----------------|
 | `TLAuctionHouse` | `setPayoutGasLimit` | nonzero per-call ETH gas allowance; owner only, also while paused | `payoutGasLimit` (initially `1e5`); emits previous/new values |
+| `TLAuctionHouse` | `setMinRoyaltyLookupGas` | minimum forwardable royalty lookup gas, `0` disables; owner only, also while paused | `minRoyaltyLookupGas` (initially `200_000`); emits previous/new values |
 | `TLAuctionHouse` | `setProtocolFeeSettings` | receiver, bps ≤ 500 | `protocolFeeReceiver`, `protocolFeeBps` |
 | `TLAuctionHouse` | `setSanctionsOracle` | oracle | `SanctionsCompliance.oracle` |
 | `TLAuctionHouse` | `setCurrencyAllowed` | currency, bool | `allowedCurrencies` |
@@ -237,9 +238,6 @@ Drop admin means `msg.sender` equals the NFT contract's `owner()` or holds `ADMI
 | `TLStacks1155` | `pause` | bool | Pausable flag |
 | `TLStacks1155` | `transferOwnership` | new owner | `_pendingOwner` |
 | `TLStacks1155` | `renounceOwnership` | owner only | Reverts with `OwnershipRenunciationDisabled`; ownership is unchanged |
-| `RoyaltyLookup` | `setRoyaltyEngine` | engine | `royaltyEngine` |
-| `RoyaltyLookup` | `transferOwnership` | new owner | `owner` immediately (single-step `Ownable`) |
-| `RoyaltyLookup` | `renounceOwnership` | — | `owner = address(0)` |
 
 `CreatorLookup` has no state-changing entry point.
 
@@ -247,10 +245,10 @@ Drop admin means `msg.sender` equals the NFT contract's `owner()` or holds `ADMI
 
 ## Initialization
 
-No `initialize`. Owners are set in the constructors of `TLAuctionHouse`, `TLStacks721`, `TLStacks1155`, and `RoyaltyLookup`; the three sales contracts also take the sanctions oracle there. Stacks constructors also call `_setProtocolFeeSettings`.
+No `initialize`. Owners are set in the constructors of `TLAuctionHouse`, `TLStacks721`, and `TLStacks1155` (`RoyaltyLookup` has no owner or constructor arguments); the three sales contracts also take the sanctions oracle there. Stacks constructors also call `_setProtocolFeeSettings`.
 
 ## Audit boundary changes
 
 `list`/`batchList` retire prior `claimableNft` records atomically with verified new custody, emitting `NftClaimRetired(nftAddress, tokenId, previousClaimant, newSeller)`. Failure rolls back retirement. `updatePayoutReceiver` is `nonReentrant`, so no callback during a list, bid, or top-up can change a listing mid-call, and those events emit the listing as written.
 
-`RoyaltyLookup` selects an engine schedule with a payable entry or falls back to direct ERC-2981; the auction house calls it inside `try/catch` and then filters/caps the result. View and settlement share the policy. A reverting helper, or an unset auction-house `royaltyLookup`, results in no royalty. Presale encoding is specified in [presale-merkle.md](presale-merkle.md).
+`RoyaltyLookup` returns the NFT's direct ERC-2981 royalty; the auction house calls it inside `try/catch` with all remaining gas, after reverting with `InsufficientGasForRoyalty` if at least `minRoyaltyLookupGas` cannot be forwarded (HEX-001), and then filters/caps the result. View and settlement share the policy. A reverting helper, or an unset auction-house `royaltyLookup`, results in no royalty. Presale encoding is specified in [presale-merkle.md](presale-merkle.md).

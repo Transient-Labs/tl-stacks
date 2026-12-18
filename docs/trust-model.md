@@ -52,7 +52,7 @@ There is no protocol token. ETH is always an allowed currency. Any other currenc
   <path d="M178.0,114.0 C178.0,135.0 227.4,135.0 227.4,156.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#tl-arch-arrow)"/>
   <path d="M286.0,114.0 C286.0,135.0 108.0,135.0 108.0,156.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#tl-arch-arrow)"/>
   <path d="M286.0,114.0 C286.0,135.0 227.4,135.0 227.4,156.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#tl-arch-arrow)"/>
-  <path d="M391.6,114.0 C391.6,135.0 345.6,135.0 345.6,156.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#tl-arch-arrow)"/>
+  <path d="M391.6,114.0 C391.6,150.0 130.0,145.0 130.0,156.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#tl-arch-arrow)"/>
   <path d="M71.2,114.0 C71.2,135.0 108.0,135.0 108.0,156.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#tl-arch-arrow)"/>
   <g filter="url(#tl-arch-shadow)">
     <rect x="74.6" y="32.0" width="59.6" height="14" rx="7" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
@@ -86,7 +86,7 @@ There is no protocol token. ETH is always an allowed currency. Any other currenc
     <rect x="350.4" y="94.0" width="82.4" height="20" rx="3" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
     <rect x="353.4" y="97.0" width="1.4" height="14" rx="0.6" fill="#3B82F6"/>
     <text x="391.6" y="103.5" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">RoyaltyLookup</text>
-    <text x="391.6" y="108.5" text-anchor="middle" font-size="3.5" fill="#64748B">Engine or 2981</text>
+    <text x="391.6" y="108.5" text-anchor="middle" font-size="3.5" fill="#64748B">ERC-2981 only</text>
   </g>
   <g filter="url(#tl-arch-shadow)">
     <rect x="243.6" y="94.0" width="84.8" height="20" rx="3" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
@@ -105,12 +105,6 @@ There is no protocol token. ETH is always an allowed currency. Any other currenc
     <rect x="175.4" y="159.0" width="1.4" height="14" rx="0.6" fill="#F59E0B"/>
     <text x="227.4" y="165.5" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">Currency</text>
     <text x="227.4" y="170.5" text-anchor="middle" font-size="3.5" fill="#64748B">ETH or allowlisted ERC-20</text>
-  </g>
-  <g filter="url(#tl-arch-shadow)">
-    <rect x="304.4" y="156.0" width="82.4" height="20" rx="3" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
-    <rect x="307.4" y="159.0" width="1.4" height="14" rx="0.6" fill="#F59E0B"/>
-    <text x="345.6" y="165.5" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">RoyaltyEngine</text>
-    <text x="345.6" y="170.5" text-anchor="middle" font-size="3.5" fill="#64748B">External registry</text>
   </g>
   <rect x="121.2" y="65.0" width="40.0" height="6.0" rx="1" fill="#F8F9FB"/>
   <text x="141.2" y="70.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">list and delist</text>
@@ -150,8 +144,7 @@ Five roles show up in these contracts. Each one is a different address, and a de
 
 | Role | Where it lives | How it changes hands | What it can change immediately |
 |------|----------------|----------------------|--------------------------------|
-| Protocol owner | `TLAuctionHouse`, `TLStacks721`, `TLStacks1155` | `Ownable2Step`: `transferOwnership` names a pending owner, `acceptOwnership` completes it. `renounceOwnership` is disabled in all three sales contracts. The owner may cancel a pending transfer by calling `transferOwnership(address(0))`; this does not renounce the current ownership. | Fees, sanctions oracle, currency allowlist, pause. On the auction house: automatic ETH payout gas allowance, creator lookup, royalty lookup, and a per-listing fee waiver. On the stacks contracts: `withdrawFunds`. |
-| Royalty-lookup owner | `RoyaltyLookup` | Single-step `Ownable.transferOwnership`. The new owner is set in the same transaction. | `setRoyaltyEngine`. |
+| Protocol owner | `TLAuctionHouse`, `TLStacks721`, `TLStacks1155` | `Ownable2Step`: `transferOwnership` names a pending owner, `acceptOwnership` completes it. `renounceOwnership` is disabled in all three sales contracts. The owner may cancel a pending transfer by calling `transferOwnership(address(0))`; this does not renounce the current ownership. | Fees, sanctions oracle, currency allowlist, pause. On the auction house: automatic ETH payout gas allowance, minimum royalty lookup gas, creator lookup, royalty lookup, and a per-listing fee waiver. On the stacks contracts: `withdrawFunds`. |
 | Drop admin | The NFT contract, outside this repo | Whatever that contract uses for `owner()` and `ADMIN_ROLE` | Live drop terms: price, currency, window, merkle root, decay rate, supply, payout receiver. `closeDrop`. |
 | Seller | Stored as `listing.seller` when the token owner lists | Fixed for the life of that listing | Terms before the first bid. Payout receiver until settlement. `delist` only while there is no bid. |
 | Buyer, bidder, settler | No stored role | Anyone | Pay, bid, mint, or call `settleAuction`. |
@@ -185,7 +178,7 @@ On each stacks contract the owner can:
 - Allowlist currencies, swap the sanctions oracle, and pause.
 - Call `withdrawFunds` for any currency, including ETH. The function is not pause-gated. The contracts are written not to escrow user funds. The owner can still pull any balance that is sitting on the contract.
 
-`RoyaltyLookup`'s owner can swap the royalty engine in one transaction, and can hand that contract over in one transaction. That owner is stored on its own. A deployment that wants one multisig for both has to set both owners to it. The auction house must call `RoyaltyLookup` directly or through a proxy that preserves `msg.sender`, because the helper uses its immediate caller when it rejects engine royalties payable to the consuming auction house. A normal call-forwarding adapter must implement the same filter itself. Preview integrations should call `TLAuctionHouse.getRoyalty`; a direct `eth_call` to `RoyaltyLookup.getRoyaltyView` must use the auction-house address as `from` to reproduce settlement behavior.
+`RoyaltyLookup` has no owner and no configuration: it reads the NFT's ERC-2981 `royaltyInfo` and nothing else. Changing the royalty source means deploying a new `IRoyaltyLookup` and pointing the auction house at it with `setRoyaltyLookup`. Preview integrations should call `TLAuctionHouse.getRoyalty`, which applies the same minimum-gas check, filters and caps as settlement.
 
 ---
 
@@ -316,8 +309,7 @@ Each dependency has a failure mode. The auction house and the stacks contracts d
 | Dependency | What the contracts assume | If it fails or lies |
 |------------|---------------------------|---------------------|
 | Sanctions oracle (`SanctionsCompliance._isSanctioned`) | `isSanctioned` is a current boolean. `address(0)` disables checks. | A revert halts the call. There is no try/catch. The owner can point this at any address. |
-| Royalty engine, via `RoyaltyLookup` | The returned arrays are the royalty for `value`. | Missing/reverting/mismatched engine schedules, and schedules with no nonzero amount to a nonzero recipient other than the calling auction house in the first ten entries, fall back to direct ERC-2981. A schedule with a payable entry inside that limit retains precedence; the auction house's filters/caps apply afterward. A malformed NFT `royaltyInfo` response reverts the helper, which the auction house catches as no royalty. A reverting helper, or an unset auction-house `royaltyLookup`, results in no royalty. |
-| ERC-2981 on the NFT | Fallback when no usable nonzero engine/helper schedule resolves. | A reverting or unsupported direct call returns an empty schedule; correctly encoded responses remain required. |
+| ERC-2981 on the NFT, via `RoyaltyLookup` | `royaltyInfo` returns the royalty for `value`. | A reverting call, or a call that fails by burning all the gas it is forwarded, returns an empty schedule. A malformed successful response reverts the helper, which the auction house catches as no royalty. A reverting helper, or an unset auction-house `royaltyLookup`, results in no royalty. A sale that cannot forward at least `minRoyaltyLookupGas` reverts with `InsufficientGasForRoyalty` (HEX-001). The lookup then gets all remaining gas; a lookup that needs more than the floor can still be starved by a caller above the floor, in which case the sale pays no royalty. |
 | `CreatorLookup` | The collection's current owner is the creator of every token. | Lookup failure is treated as a **secondary** sale, so royalties are quoted. A match with the seller is a **primary** sale, and royalties are skipped. |
 | Creator `externalMint` | The mint delivers the tokens or reverts. The implementation is `tl-creator-contracts` 4.1.1, outside this repo. | A revert rolls the purchase back, including payment. |
 | ERC-721 `transferFrom` / `ownerOf` | The token moves, and `ownerOf` afterwards equals the recipient. | `NftTransferFailed` if `ownerOf` disagrees. A token that callbacks during `transferFrom` hits `nonReentrant` on the escrow functions and on `updatePayoutReceiver`. |
@@ -325,7 +317,7 @@ Each dependency has a failure mode. The auction house and the stacks contracts d
 
 Royalty amounts are quoted **before** the NFT leaves escrow (`_quoteRoyalties` runs before `_transferNft` in `TLAuctionHouse._completeSale`). A royalty rule that reads `ownerOf` sees the auction house, not the seller or the buyer. That order is intentional (`105e494`).
 
-Primary versus secondary is also decided at settlement, from the helper installed at that moment. Changing `creatorLookup`, changing the engine, or changing the NFT contract's owner between list and settle changes who is treated as creator and who is paid royalties. Caps still apply to the amounts.
+Primary versus secondary is also decided at settlement, from the helper installed at that moment. Changing `creatorLookup`, changing `royaltyLookup` or `minRoyaltyLookupGas`, or changing the NFT contract's owner between list and settle changes who is treated as creator and who is paid royalties. Caps still apply to the amounts.
 
 ---
 
@@ -358,9 +350,9 @@ The Stacks `protocolFeeReceiver` is screened only when fee settings are configur
 
 The source leaves these as operational conditions. They are the checks that make the trust model above the one the contracts describe.
 
-1. The three sales-contract owners and the `RoyaltyLookup` owner are the intended multisigs, and each pending `transferOwnership` has been accepted.
+1. The three sales-contract owners are the intended multisigs, and each pending `transferOwnership` has been accepted.
 2. `protocolFeeBps`, both seller-fee rates, and the flat `protocolFee` are the intended numbers. The flat fee has no on-chain maximum.
-3. `creatorLookup` is the deployed `CreatorLookup`, and `royaltyLookup` points at a `RoyaltyLookup` whose engine is the intended registry or `address(0)` for ERC-2981 only.
+3. `creatorLookup` is the deployed `CreatorLookup`, `royaltyLookup` points at the deployed `RoyaltyLookup`, and `minRoyaltyLookupGas` is a sensible floor for the `royaltyInfo` implementations of the collections expected to trade.
 4. The sanctions oracle is the intended Chainalysis oracle, or `address(0)` if checks are meant to be off.
 5. Every allowlisted ERC-20 is a standard token: no transfer fee, no rebase, no balance that moves by itself. Decimals should be high enough that a 5% bid step is meaningful.
 6. Each creator contract has granted `APPROVED_MINT_CONTRACT` to the stacks contract that should mint for it, and its `ADMIN_ROLE` holders are the people who should be able to rewrite a live drop.

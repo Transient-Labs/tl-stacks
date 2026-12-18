@@ -138,7 +138,7 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
 
     function setUp() public {
         cl = new CreatorLookup();
-        rl = new RoyaltyLookup(address(this));
+        rl = new RoyaltyLookup();
         ah = new TLAuctionHouse(address(this), address(0));
         basis = ah.BASIS();
         ah.setProtocolFeeSettings(tl, feePerc);
