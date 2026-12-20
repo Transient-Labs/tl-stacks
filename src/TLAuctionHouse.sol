@@ -10,10 +10,15 @@ import {Math} from "@openzeppelin-contracts-5.6.1/utils/math/Math.sol";
 import {TransferHelper} from "./lib/TransferHelper.sol";
 import {SanctionsCompliance} from "./lib/SanctionsCompliance.sol";
 import {CurrencyAllowlist} from "./lib/CurrencyAllowlist.sol";
-import {ListingType, Listing, ListingConfig, ITLAuctionHouseEvents} from "./utils/TLAuctionHouseUtils.sol";
+import {
+    ListingType,
+    Listing,
+    PackedListing,
+    ListingConfig,
+    ITLAuctionHouseEvents
+} from "./utils/TLAuctionHouseUtils.sol";
 import {ICreatorLookup} from "./helpers/ICreatorLookup.sol";
 import {IRoyaltyLookup} from "./helpers/IRoyaltyLookup.sol";
-import {RoyaltyConstants} from "./utils/RoyaltyConstants.sol";
 
 /// @title TLAuctionHouse
 /// @notice Transient Labs Auction House for ERC-721 tokens
@@ -38,9 +43,10 @@ contract TLAuctionHouse is
     uint256 public constant BID_INCREASE_BPS = 500; // 5% increase between bids
     uint256 public constant MAX_PROTOCOL_FEE_BPS = 500; // 5% max protocol fee
     uint256 public constant MAX_ROYALTY_BPS = 1_000; // royalties can take at most 10% of the sale value
-    uint256 public constant MAX_ROYALTY_RECIPIENTS = RoyaltyConstants.MAX_ROYALTY_RECIPIENTS; // bounds gas spent on royalty payouts
+    uint256 public constant MAX_ROYALTY_RECIPIENTS = 10; // bounds gas spent on royalty payouts
     uint256 public constant MAX_AUCTION_DURATION = 30 days; // initial duration only; anti-snipe extensions may exceed it
     uint256 public constant SETTLEMENT_GRACE_PERIOD = 7 days; // bidder cancellation delay after an auction ends
+    uint256 public constant ROYALTY_LOOKUP_GAS_OVERHEAD = 10_000; // headroom for the call itself when checking minRoyaltyLookupGas
     uint256 public constant SELLER_SETTLEMENT_GRACE_PERIOD = 30 days; // seller cancellation delay after an auction ends
 
     /////////////////////////////////////////////////////////////////////
@@ -48,13 +54,14 @@ contract TLAuctionHouse is
     /////////////////////////////////////////////////////////////////////
 
     uint256 public payoutGasLimit = 1e5; // per-call gas allowance for automatic ETH payouts and bid refunds
-    uint256 private _id; // listing id
+    uint256 public minRoyaltyLookupGas = 200_000; // gas a royalty lookup must be forwardable before a sale quotes royalties; 0 disables the check
+    uint56 private _id; // listing id (checked increment, so it can never wrap)
     address public protocolFeeReceiver; // receives protocol fee
     uint256 public protocolFeeBps; // basis points for protocol fee
     ICreatorLookup public creatorLookup; // creator lookup contract
     IRoyaltyLookup public royaltyLookup; // royalty lookup contract
 
-    mapping(address nftAddress => mapping(uint256 tokenId => Listing)) private _listings; // nft address -> token id -> listing
+    mapping(address nftAddress => mapping(uint256 tokenId => PackedListing)) private _listings; // nft address -> token id -> listing
     mapping(address user => mapping(address currencyAddress => uint256)) public claimableFunds; // user address -> currency address -> amount that failed to send and can be claimed
     mapping(address nftAddress => mapping(uint256 tokenId => address)) public claimableNft; // nft address -> token id -> account that can claim the escrowed nft
 
@@ -91,6 +98,9 @@ contract TLAuctionHouse is
     error NotHighestBidder();
     error TopUpWindowClosed();
     error InvalidBuyNowPrice();
+    error AmountTooLarge(); // prices and bids are stored as uint128
+    error TimestampTooLarge(); // times and durations are stored as uint40
+    error InsufficientGasForRoyalty(); // not enough gas left to forward at least minRoyaltyLookupGas to the royalty lookup
 
     /////////////////////////////////////////////////////////////////////
     // CONSTRUCTOR
@@ -146,7 +156,7 @@ contract TLAuctionHouse is
     /// @param config The new listing configuration (see `ListingConfig`)
     function updateListing(ListingConfig calldata config) external nonReentrant whenNotPaused {
         // cache data
-        Listing memory listing = _listings[config.nftAddress][config.tokenId];
+        Listing memory listing = _loadListing(config.nftAddress, config.tokenId);
 
         // revert if caller is not seller
         // this also catches if the nft is not listed, as the seller is the zero address
@@ -163,7 +173,7 @@ contract TLAuctionHouse is
 
         // build and save the updated listing
         listing = _buildListing(config, listing.seller, listing.zeroProtocolFee);
-        _listings[config.nftAddress][config.tokenId] = listing;
+        _storeListing(config.nftAddress, config.tokenId, listing);
 
         emit ListingUpdated(msg.sender, config.nftAddress, config.tokenId, listing);
     }
@@ -183,7 +193,7 @@ contract TLAuctionHouse is
         nonReentrant
         whenNotPaused
     {
-        Listing storage listing = _listings[nftAddress][tokenId];
+        PackedListing storage listing = _listings[nftAddress][tokenId];
 
         // revert if caller is not seller
         // this also catches if the nft is not listed, as the seller is the zero address
@@ -193,7 +203,7 @@ contract TLAuctionHouse is
 
         listing.payoutReceiver = newPayoutReceiver;
 
-        emit ListingUpdated(msg.sender, nftAddress, tokenId, listing);
+        emit ListingUpdated(msg.sender, nftAddress, tokenId, _loadListing(nftAddress, tokenId));
     }
 
     /// @notice Function to cancel a listing
@@ -206,7 +216,7 @@ contract TLAuctionHouse is
     /// @param tokenId The nft token id
     function delist(address nftAddress, uint256 tokenId) external nonReentrant {
         // cache data
-        Listing memory listing = _listings[nftAddress][tokenId];
+        Listing memory listing = _loadListing(nftAddress, tokenId);
 
         // revert if caller is not seller
         // this also catches if the nft is not listing, as the seller is the zero address
@@ -259,7 +269,7 @@ contract TLAuctionHouse is
         if (_isSanctioned(msg.sender)) revert SanctionedAddress();
 
         // cache data
-        Listing memory listing = _listings[nftAddress][tokenId];
+        Listing memory listing = _loadListing(nftAddress, tokenId);
         uint256 previousBid = listing.highestBid;
         address previousBidder = listing.highestBidder;
         uint256 auctionEndTime = listing.startTime + listing.duration;
@@ -311,7 +321,7 @@ contract TLAuctionHouse is
         }
 
         // save listing
-        _listings[nftAddress][tokenId] = listing;
+        _storeListing(nftAddress, tokenId, listing);
 
         // escrow the bid
         _escrowFunds(listing.currencyAddress, amount);
@@ -348,7 +358,7 @@ contract TLAuctionHouse is
         if (_isSanctioned(msg.sender)) revert SanctionedAddress();
 
         // cache data
-        Listing memory listing = _listings[nftAddress][tokenId];
+        Listing memory listing = _loadListing(nftAddress, tokenId);
 
         // check the listing type
         if (!_isAuction(listing.type_)) revert InvalidListingType();
@@ -371,7 +381,8 @@ contract TLAuctionHouse is
 
         // update and save the bid
         listing.highestBid += amount;
-        _listings[nftAddress][tokenId].highestBid = listing.highestBid;
+        if (listing.highestBid > type(uint128).max) revert AmountTooLarge();
+        _listings[nftAddress][tokenId].highestBid = uint128(listing.highestBid);
 
         // escrow the additional funds
         _escrowFunds(listing.currencyAddress, amount);
@@ -394,7 +405,7 @@ contract TLAuctionHouse is
     /// @param tokenId The nft token id
     function settleAuction(address nftAddress, uint256 tokenId) external nonReentrant whenNotPaused {
         // cache data
-        Listing memory listing = _listings[nftAddress][tokenId];
+        Listing memory listing = _loadListing(nftAddress, tokenId);
 
         // check to make sure the listing is the right type
         if (!_isAuction(listing.type_)) revert InvalidListingType();
@@ -432,7 +443,7 @@ contract TLAuctionHouse is
     /// @param tokenId The nft token id
     function cancelUnsettledAuction(address nftAddress, uint256 tokenId) external nonReentrant {
         // cache data
-        Listing memory listing = _listings[nftAddress][tokenId];
+        Listing memory listing = _loadListing(nftAddress, tokenId);
 
         // check to make sure the listing is the right type
         if (!_isAuction(listing.type_)) revert InvalidListingType();
@@ -498,7 +509,7 @@ contract TLAuctionHouse is
         if (!_isValidRecipient(recipient)) revert InvalidRecipient();
 
         // cache data
-        Listing memory listing = _listings[nftAddress][tokenId];
+        Listing memory listing = _loadListing(nftAddress, tokenId);
 
         // check the listing type
         if (!_hasBuyNow(listing.type_)) revert InvalidListingType();
@@ -607,6 +618,17 @@ contract TLAuctionHouse is
         emit PayoutGasLimitUpdated(previousGasLimit, newPayoutGasLimit);
     }
 
+    /// @notice Set the minimum gas that must be forwardable to the royalty lookup, or 0 to disable the check
+    /// @dev Requires owner. May be changed while paused. See _checkRoyaltyLookupGas for what the check does.
+    ///      Unlike payoutGasLimit, 0 is allowed: it turns the check off if future gas repricing ever makes the
+    ///      floor a problem.
+    /// @param newMinRoyaltyLookupGas The minimum forwardable gas, or 0 to disable
+    function setMinRoyaltyLookupGas(uint256 newMinRoyaltyLookupGas) external onlyOwner {
+        uint256 previousMinGas = minRoyaltyLookupGas;
+        minRoyaltyLookupGas = newMinRoyaltyLookupGas;
+        emit MinRoyaltyLookupGasUpdated(previousMinGas, newMinRoyaltyLookupGas);
+    }
+
     /// @notice Function to set the protocol fee settings
     /// @dev Requires owner
     /// @dev The new protocol fee bps cannot exceed `MAX_PROTOCOL_FEE_BPS`
@@ -696,9 +718,7 @@ contract TLAuctionHouse is
     /// @param nftAddress The nft contract address
     /// @param tokenId The nft token id
     function getListing(address nftAddress, uint256 tokenId) external view returns (Listing memory) {
-        Listing memory listing = _listings[nftAddress][tokenId];
-
-        return listing;
+        return _loadListing(nftAddress, tokenId);
     }
 
     /// @notice Function to get the next bid amount for a token
@@ -706,7 +726,7 @@ contract TLAuctionHouse is
     /// @param nftAddress The nft contract address
     /// @param tokenId The nft token id
     function getNextBid(address nftAddress, uint256 tokenId) external view returns (uint256) {
-        Listing storage listing = _listings[nftAddress][tokenId];
+        Listing memory listing = _loadListing(nftAddress, tokenId);
         if (listing.highestBidder == address(0)) return Math.max(listing.reservePrice, 1);
 
         return _calcNextBid(listing.highestBid);
@@ -716,8 +736,7 @@ contract TLAuctionHouse is
     /// @param nftAddress The nft contract address
     /// @param tokenId The nft token id
     function getIfPrimarySale(address nftAddress, uint256 tokenId) external view returns (bool) {
-        Listing storage listing = _listings[nftAddress][tokenId];
-        return _isPrimarySale(nftAddress, tokenId, listing.seller);
+        return _isPrimarySale(nftAddress, tokenId, _listings[nftAddress][tokenId].seller);
     }
 
     /// @notice Function to get the royalty amounts that will be paid on a secondary sale
@@ -732,6 +751,7 @@ contract TLAuctionHouse is
         returns (address payable[] memory, uint256[] memory)
     {
         if (address(royaltyLookup).code.length == 0) return (new address payable[](0), new uint256[](0));
+        _checkRoyaltyLookupGas();
         try royaltyLookup.getRoyaltyView(nftAddress, tokenId, value) returns (
             address payable[] memory recipients, uint256[] memory amounts
         ) {
@@ -785,7 +805,7 @@ contract TLAuctionHouse is
 
         // build and set listing
         Listing memory listing = _buildListing(config, msg.sender, false);
-        _listings[config.nftAddress][config.tokenId] = listing;
+        _storeListing(config.nftAddress, config.tokenId, listing);
 
         // escrow token, should revert if contract isn't approved
         _transferNft(config.nftAddress, config.tokenId, msg.sender, address(this));
@@ -846,6 +866,58 @@ contract TLAuctionHouse is
             revert InvalidListingType();
         }
         if (listing.duration > MAX_AUCTION_DURATION) revert InvalidDuration();
+    }
+
+    /// @notice Expands a packed listing to the external `Listing` shape
+    function _loadListing(address nftAddress, uint256 tokenId) private view returns (Listing memory listing) {
+        PackedListing storage p = _listings[nftAddress][tokenId];
+        ListingType type_ = p.type_;
+        address buyer = p.buyer;
+        listing = Listing({
+            type_: type_,
+            zeroProtocolFee: p.zeroProtocolFee,
+            seller: p.seller,
+            payoutReceiver: p.payoutReceiver,
+            currencyAddress: p.currencyAddress,
+            openTime: p.openTime,
+            reservePrice: p.reservePrice,
+            buyNowPrice: p.buyNowPrice,
+            startTime: p.startTime,
+            duration: p.duration,
+            recipient: buyer,
+            highestBidder: type_ == ListingType.PRIVATE_SALE ? address(0) : buyer,
+            highestBid: p.highestBid,
+            id: p.id
+        });
+    }
+
+    /// @notice Packs and saves a listing, reverting instead of truncating any oversized value
+    /// @dev For every type except PRIVATE_SALE, `recipient` always equals `highestBidder` (both zero before the
+    ///      first bid, both the bidder after), so only one of them needs storing.
+    function _storeListing(address nftAddress, uint256 tokenId, Listing memory listing) private {
+        if (
+            listing.openTime > type(uint40).max || listing.startTime > type(uint40).max
+                || listing.duration > type(uint40).max
+        ) revert TimestampTooLarge();
+        if (
+            listing.reservePrice > type(uint128).max || listing.buyNowPrice > type(uint128).max
+                || listing.highestBid > type(uint128).max
+        ) revert AmountTooLarge();
+        _listings[nftAddress][tokenId] = PackedListing({
+            seller: listing.seller,
+            type_: listing.type_,
+            zeroProtocolFee: listing.zeroProtocolFee,
+            openTime: uint40(listing.openTime),
+            duration: uint40(listing.duration),
+            payoutReceiver: listing.payoutReceiver,
+            startTime: uint40(listing.startTime),
+            id: uint56(listing.id), // ids come from the checked uint56 counter
+            currencyAddress: listing.currencyAddress,
+            buyer: listing.type_ == ListingType.PRIVATE_SALE ? listing.recipient : listing.highestBidder,
+            reservePrice: uint128(listing.reservePrice),
+            buyNowPrice: uint128(listing.buyNowPrice),
+            highestBid: uint128(listing.highestBid)
+        });
     }
 
     /// @notice Internal function to calculate the next bid price
@@ -958,21 +1030,35 @@ contract TLAuctionHouse is
         }
     }
 
+    /// @notice Reverts if too little gas is left to forward at least minRoyaltyLookupGas to the royalty lookup
+    /// @dev HEX-001: checked BEFORE the call, so the check never depends on how the lookup fails. Under EIP-150 a
+    ///      callee receives at most 63/64 of the gas left at the call, so forwarding at least M needs about
+    ///      M + M/63 gas here; ROYALTY_LOOKUP_GAS_OVERHEAD covers the call's own cost. The lookup itself is then
+    ///      called with all remaining gas (no cap), so repricing that makes lookups more expensive does not by
+    ///      itself drop royalties. 0 disables the check.
+    function _checkRoyaltyLookupGas() private view {
+        uint256 minGas = minRoyaltyLookupGas;
+        if (minGas != 0 && gasleft() < minGas + minGas / 63 + ROYALTY_LOOKUP_GAS_OVERHEAD) {
+            revert InsufficientGasForRoyalty();
+        }
+    }
+
     /// @notice Internal function to determine royalties before transferring the NFT
-    /// @dev Royalties are capped by `_capRoyalties`. An unset (codeless) royalty lookup disables royalties, and a
-    ///      reverting lookup pays no royalty. `RoyaltyLookup` handles engine failures and the ERC-2981 fallback.
+    /// @dev Royalties are capped by _capRoyalties. An unset (codeless) royalty lookup disables royalties. The lookup
+    ///      gets all remaining gas. If it fails for any reason (revert, INVALID, a state write under STATICCALL, or
+    ///      running out of gas) the sale pays no royalty rather than reverting; a starved caller is caught up front
+    ///      by _checkRoyaltyLookupGas instead.
     function _quoteRoyalties(address nftAddress, uint256 tokenId, uint256 value)
         private
         returns (address payable[] memory recipients, uint256[] memory amounts)
     {
         if (address(royaltyLookup).code.length == 0) return (recipients, amounts);
+        _checkRoyaltyLookupGas();
         try royaltyLookup.getRoyalty(nftAddress, tokenId, value) returns (
             address payable[] memory r, uint256[] memory a
         ) {
             return _capRoyalties(r, a, value);
-        } catch {
-            // do nothing if royalty lookup call fails
-        }
+        } catch {}
     }
 
     /// @notice Internal function to complete a sale/auction, delivering the nft and then distributing `value`

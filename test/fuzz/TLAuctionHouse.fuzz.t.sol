@@ -214,7 +214,7 @@ contract TLAuctionHouseFuzzTest is Test {
 
     /// @dev G-15: the next bid is exactly the 5% step rounded up, and one below it is rejected
     function testFuzz_G15_nextBidStep(uint256 firstBid) public {
-        firstBid = bound(firstBid, 1, type(uint256).max / 3); // first bid + outbid must fit in the token supply
+        firstBid = bound(firstBid, 1, type(uint128).max / 3); // first bid + outbid must fit in the uint128 bid storage
         uint256 lid = _list(SECONDARY_TOKEN, ListingType.RESERVE_AUCTION, address(coin), 0, 0, 1 days, 0);
 
         _fund(bidder1, address(coin), firstBid);
@@ -418,16 +418,21 @@ contract TLAuctionHouseFuzzTest is Test {
         bool fixedPrice = type_ == ListingType.BUY_NOW || type_ == ListingType.PRIVATE_SALE;
         bool tooLong = !fixedPrice && duration > ah.MAX_AUCTION_DURATION();
         bool badBuyNow = type_ == ListingType.RESERVE_AUCTION_PLUS_BUY_NOW && buyNowPrice <= reservePrice;
+        bool auctionOnly_ = type_ == ListingType.SCHEDULED_AUCTION || type_ == ListingType.RESERVE_AUCTION;
+        bool tooBig =
+            (!fixedPrice && reservePrice > type(uint128).max) || (!auctionOnly_ && buyNowPrice > type(uint128).max);
         if (type_ == ListingType.NOT_CONFIGURED) {
             vm.expectRevert(TLAuctionHouse.InvalidListingType.selector);
         } else if (badBuyNow) {
             vm.expectRevert(TLAuctionHouse.InvalidBuyNowPrice.selector);
         } else if (tooLong) {
             vm.expectRevert(TLAuctionHouse.InvalidDuration.selector);
+        } else if (tooBig) {
+            vm.expectRevert(TLAuctionHouse.AmountTooLarge.selector);
         }
         vm.prank(seller);
         ah.list(cfg);
-        if (type_ == ListingType.NOT_CONFIGURED || badBuyNow || tooLong) return;
+        if (type_ == ListingType.NOT_CONFIGURED || badBuyNow || tooLong || tooBig) return;
 
         Listing memory l = ah.getListing(address(nft), SECONDARY_TOKEN);
         uint256 expectedOpen = Math.max(openTime, block.timestamp);
@@ -456,8 +461,8 @@ contract TLAuctionHouseFuzzTest is Test {
         address newPayoutReceiver
     ) public {
         duration = bound(duration, 0, 30 days);
-        reservePrice = bound(reservePrice, 0, type(uint256).max - 1);
-        buyNowPrice = bound(buyNowPrice, reservePrice + 1, type(uint256).max);
+        reservePrice = bound(reservePrice, 0, type(uint128).max - 1);
+        buyNowPrice = bound(buyNowPrice, reservePrice + 1, type(uint128).max);
         vm.assume(newPayoutReceiver != address(0) && newPayoutReceiver != address(ah));
         uint256 lid =
             _list(SECONDARY_TOKEN, ListingType.RESERVE_AUCTION_PLUS_BUY_NOW, address(0), 0, 1 ether, 1 days, 2 ether);

@@ -2,33 +2,21 @@
 pragma solidity 0.8.30;
 
 import {IRoyaltyLookup} from "./IRoyaltyLookup.sol";
-import {Ownable} from "@openzeppelin-contracts-5.6.1/access/Ownable.sol";
-import {IRoyaltyEngineV1} from "./IRoyaltyEngineV1.sol";
 import {IERC2981} from "@openzeppelin-contracts-5.6.1/interfaces/IERC2981.sol";
-import {RoyaltyConstants} from "../utils/RoyaltyConstants.sol";
 
 /// @title RoyaltyLookup.sol
 /// @notice Contract to enable TLAuctionHouse to determine royalties to payout on secondary sales
+/// @dev Reads the NFT's own ERC-2981 `royaltyInfo` and nothing else. There is no external royalty engine or
+///      registry in the path, so the only code consulted is the NFT contract itself. A different royalty source can
+///      be introduced later by deploying another `IRoyaltyLookup` and pointing the auction house at it.
 /// @author Transient Labs, Inc.
 /// @custom:version 2.8.0
-contract RoyaltyLookup is Ownable, IRoyaltyLookup {
+contract RoyaltyLookup is IRoyaltyLookup {
     /////////////////////////////////////////////////////////////////////
     // CONSTANTS
     /////////////////////////////////////////////////////////////////////
 
     string public constant VERSION = "2.8.0";
-
-    /////////////////////////////////////////////////////////////////////
-    // STORAGE
-    /////////////////////////////////////////////////////////////////////
-
-    IRoyaltyEngineV1 public royaltyEngine;
-
-    /////////////////////////////////////////////////////////////////////
-    // CONSTRUCTOR
-    /////////////////////////////////////////////////////////////////////
-
-    constructor(address initOwner) Ownable(initOwner) {}
 
     /////////////////////////////////////////////////////////////////////
     // LOOKUP FUNCTION
@@ -37,15 +25,9 @@ contract RoyaltyLookup is Ownable, IRoyaltyLookup {
     /// @inheritdoc IRoyaltyLookup
     function getRoyalty(address nftAddress, uint256 tokenId, uint256 value)
         external
+        view
         returns (address payable[] memory recipients, uint256[] memory amounts)
     {
-        if (address(royaltyEngine).code.length != 0) {
-            try royaltyEngine.getRoyalty(nftAddress, tokenId, value) returns (
-                address payable[] memory r, uint256[] memory a
-            ) {
-                if (_hasPayableRoyalty(r, a, msg.sender)) return (r, a);
-            } catch {}
-        }
         return _getERC2981RoyaltyInfo(nftAddress, tokenId, value);
     }
 
@@ -55,50 +37,19 @@ contract RoyaltyLookup is Ownable, IRoyaltyLookup {
         view
         returns (address payable[] memory recipients, uint256[] memory amounts)
     {
-        if (address(royaltyEngine).code.length != 0) {
-            try royaltyEngine.getRoyaltyView(nftAddress, tokenId, value) returns (
-                address payable[] memory r, uint256[] memory a
-            ) {
-                if (_hasPayableRoyalty(r, a, msg.sender)) return (r, a);
-            } catch {}
-        }
         return _getERC2981RoyaltyInfo(nftAddress, tokenId, value);
-    }
-
-    /////////////////////////////////////////////////////////////////////
-    // ADMIN FUNCTION
-    /////////////////////////////////////////////////////////////////////
-
-    /// @notice Function to set the royalty engine
-    function setRoyaltyEngine(address royaltyEngine_) external onlyOwner {
-        royaltyEngine = IRoyaltyEngineV1(royaltyEngine_);
     }
 
     /////////////////////////////////////////////////////////////////////
     // INTERNAL HELPERS
     /////////////////////////////////////////////////////////////////////
 
-    /// @notice Internal function to check if an engine schedule is usable
-    /// @dev True when the arrays match and at least one entry inside the auction house's positional recipient limit
-    ///      has a nonzero amount and a recipient that the calling auction house does not filter
-    function _hasPayableRoyalty(
-        address payable[] memory recipients,
-        uint256[] memory amounts,
-        address filteredRecipient
-    ) internal pure returns (bool) {
-        if (recipients.length != amounts.length) return false;
-        uint256 limit = amounts.length < RoyaltyConstants.MAX_ROYALTY_RECIPIENTS
-            ? amounts.length
-            : RoyaltyConstants.MAX_ROYALTY_RECIPIENTS;
-        for (uint256 i = 0; i < limit; ++i) {
-            if (amounts[i] != 0 && recipients[i] != address(0) && recipients[i] != filteredRecipient) return true;
-        }
-        return false;
-    }
-
     /// @notice Internal function to get royalty info based on ERC-2981 specification
     /// @dev A reverting NFT yields empty arrays. A successful call with malformed return data reverts this lookup
     ///      while decoding; `TLAuctionHouse` calls this contract inside `try/catch`, so that sale pays no royalty.
+    ///      This contract does not guard against being starved of gas: `TLAuctionHouse` checks up front that at
+    ///      least `minRoyaltyLookupGas` can be forwarded and then calls this contract with all remaining gas
+    ///      (HEX-001). A failure here returns no royalty instead of reverting.
     function _getERC2981RoyaltyInfo(address nftAddress, uint256 tokenId, uint256 value)
         internal
         view
