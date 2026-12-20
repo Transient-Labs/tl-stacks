@@ -19,7 +19,6 @@ import {
 } from "./utils/TLAuctionHouseUtils.sol";
 import {ICreatorLookup} from "./helpers/ICreatorLookup.sol";
 import {IRoyaltyLookup} from "./helpers/IRoyaltyLookup.sol";
-import {RoyaltyConstants} from "./utils/RoyaltyConstants.sol";
 
 /// @title TLAuctionHouse
 /// @notice Transient Labs Auction House for ERC-721 tokens
@@ -44,7 +43,7 @@ contract TLAuctionHouse is
     uint256 public constant BID_INCREASE_BPS = 500; // 5% increase between bids
     uint256 public constant MAX_PROTOCOL_FEE_BPS = 500; // 5% max protocol fee
     uint256 public constant MAX_ROYALTY_BPS = 1_000; // royalties can take at most 10% of the sale value
-    uint256 public constant MAX_ROYALTY_RECIPIENTS = RoyaltyConstants.MAX_ROYALTY_RECIPIENTS; // bounds gas spent on royalty payouts
+    uint256 public constant MAX_ROYALTY_RECIPIENTS = 10; // bounds gas spent on royalty payouts
     uint256 public constant MAX_AUCTION_DURATION = 30 days; // initial duration only; anti-snipe extensions may exceed it
     uint256 public constant SETTLEMENT_GRACE_PERIOD = 7 days; // bidder cancellation delay after an auction ends
     uint256 public constant ROYALTY_LOOKUP_GAS_OVERHEAD = 10_000; // headroom for the call itself when checking minRoyaltyLookupGas

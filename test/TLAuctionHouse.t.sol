@@ -61,7 +61,6 @@ contract TLAuctionHouseTest is Test, ITLAuctionHouseEvents {
     address tl = makeAddr("Build Different");
     uint256 basis;
     uint256 feePerc = 100;
-    address royaltyEngine = makeAddr("Royalty Engine");
     address oracle = makeAddr("sanctionsss");
 
     address ben = address(0x0BEEF);
