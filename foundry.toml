@@ -5,6 +5,7 @@ libs = ["dependencies"]
 auto_detect_solc = true
 optimizer = true
 optimizer_runs = 4200
+evm_version = "osaka"
 verbosity = 3
 show_progress = true
 gas_reports = ["TLAuctionHouse", "TLStacks721", "TLStacks1155"]
@@ -30,6 +31,7 @@ out = 'out'
 libs = ["dependencies"]
 optimizer = true
 optimizer_runs = 4200
+evm_version = "osaka"
 fs_permissions = [{ access = "read-write", path = "./"}]
 ignored_warnings_from = ["test/**"]
 
@@ -48,6 +50,7 @@ out = 'out'
 libs = ["dependencies"]
 optimizer = true
 optimizer_runs = 4200
+evm_version = "osaka"
 fs_permissions = [{ access = "read-write", path = "./"}]
 ignored_warnings_from = ["test/**"]
 

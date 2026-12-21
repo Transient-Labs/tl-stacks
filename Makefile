@@ -47,7 +47,8 @@ test-gas: build
 	forge test --gas-report
 
 test-cov: build
-	forge coverage --no-match-coverage "(script|test|Foo|Bar)"
+	# coverage builds unoptimized, so the EIP-170 size checks are skipped here
+	forge coverage --no-match-coverage "(script|test|Foo|Bar)" --no-match-test test_deploymentCodeSize
 
 test-fuzz: build
 	forge test --fuzz-runs 10000
@@ -61,27 +62,29 @@ test-deep: build
 #####################################
 ### CreatorLookup
 #####################################
+# no constructor args; CONSTRUCTOR_ARGS=0x keeps a stale .env value from changing the CREATE2 address
 deploy_CreatorLookup_testnets: build
-	forge script --ledger --sender ${SENDER} --broadcast --sig "run(string,bool)" script/Deploy.s.sol:Deploy "CreatorLookup.sol:CreatorLookup" true
-	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --chain sepolia --watch --constructor-args ${CONSTRUCTOR_ARGS}
-	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --chain arbitrum-sepolia --watch --constructor-args ${CONSTRUCTOR_ARGS}
-	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --chain base-sepolia  --watch --constructor-args ${CONSTRUCTOR_ARGS}
-	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --verifier blockscout --verifier-url https://explorer-sepolia.shape.network/api --watch --constructor-args ${CONSTRUCTOR_ARGS}
+	CONSTRUCTOR_ARGS=0x forge script --ledger --sender ${SENDER} --broadcast --sig "run(string,bool)" script/Deploy.s.sol:Deploy "CreatorLookup.sol:CreatorLookup" true
+	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --chain sepolia --watch
+	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --chain arbitrum-sepolia --watch
+	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --chain base-sepolia  --watch
+	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --verifier blockscout --verifier-url https://explorer-sepolia.shape.network/api --watch
 	@bash print_and_clean.sh
 
 deploy_CreatorLookup_mainnets: build
-	forge script --ledger --sender ${SENDER} --broadcast --sig "run(string,bool)" script/Deploy.s.sol:Deploy "CreatorLookup.sol:CreatorLookup" false
-	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --chain mainnet --watch --constructor-args ${CONSTRUCTOR_ARGS}
-	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --chain arbitrum --watch --constructor-args ${CONSTRUCTOR_ARGS}
-	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --chain base  --watch --constructor-args ${CONSTRUCTOR_ARGS}
-	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --verifier blockscout --verifier-url https://shapescan.xyz/api --watch --constructor-args ${CONSTRUCTOR_ARGS}
+	CONSTRUCTOR_ARGS=0x forge script --ledger --sender ${SENDER} --broadcast --sig "run(string,bool)" script/Deploy.s.sol:Deploy "CreatorLookup.sol:CreatorLookup" false
+	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --chain mainnet --watch
+	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --chain arbitrum --watch
+	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --chain base  --watch
+	forge verify-contract $$(cat out.txt) src/helpers/CreatorLookup.sol:CreatorLookup --verifier blockscout --verifier-url https://shapescan.xyz/api --watch
 	@bash print_and_clean.sh
 
 #####################################
 ### RoyaltyLookup
 #####################################
+# no constructor args; CONSTRUCTOR_ARGS=0x keeps a stale .env value from changing the CREATE2 address
 deploy_RoyaltyLookup_testnets: build
-	forge script --ledger --sender ${SENDER} --broadcast --sig "run(string,bool)" script/Deploy.s.sol:Deploy "RoyaltyLookup.sol:RoyaltyLookup" true
+	CONSTRUCTOR_ARGS=0x forge script --ledger --sender ${SENDER} --broadcast --sig "run(string,bool)" script/Deploy.s.sol:Deploy "RoyaltyLookup.sol:RoyaltyLookup" true
 	forge verify-contract $$(cat out.txt) src/helpers/RoyaltyLookup.sol:RoyaltyLookup --chain sepolia --watch
 	forge verify-contract $$(cat out.txt) src/helpers/RoyaltyLookup.sol:RoyaltyLookup --chain arbitrum-sepolia --watch
 	forge verify-contract $$(cat out.txt) src/helpers/RoyaltyLookup.sol:RoyaltyLookup --chain base-sepolia  --watch
@@ -89,7 +92,7 @@ deploy_RoyaltyLookup_testnets: build
 	@bash print_and_clean.sh
 
 deploy_RoyaltyLookup_mainnets: build
-	forge script --ledger --sender ${SENDER} --broadcast --sig "run(string,bool)" script/Deploy.s.sol:Deploy "RoyaltyLookup.sol:RoyaltyLookup" false
+	CONSTRUCTOR_ARGS=0x forge script --ledger --sender ${SENDER} --broadcast --sig "run(string,bool)" script/Deploy.s.sol:Deploy "RoyaltyLookup.sol:RoyaltyLookup" false
 	forge verify-contract $$(cat out.txt) src/helpers/RoyaltyLookup.sol:RoyaltyLookup --chain mainnet --watch
 	forge verify-contract $$(cat out.txt) src/helpers/RoyaltyLookup.sol:RoyaltyLookup --chain arbitrum --watch
 	forge verify-contract $$(cat out.txt) src/helpers/RoyaltyLookup.sol:RoyaltyLookup --chain base  --watch
@@ -162,7 +165,7 @@ deploy_TLStacks721_shape: build
 ### TLStacks1155
 #####################################
 deploy_TLStacks1155_sepolia: build
-	# forge script script/Deploy.s.sol:DeployTLStacks1155 --rpc-url sepolia --ledger --sender ${SENDER} --broadcast
+	forge script script/Deploy.s.sol:DeployTLStacks1155 --rpc-url sepolia --ledger --sender ${SENDER} --broadcast
 	forge verify-contract $$(cat out.txt) src/TLStacks1155.sol:TLStacks1155 --chain sepolia --watch --constructor-args ${CONSTRUCTOR_ARGS}
 	@bash print_and_clean.sh
 

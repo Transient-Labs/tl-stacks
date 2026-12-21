@@ -39,10 +39,10 @@ struct Drop {
     string baseUri;
 }
 
-/// @dev Storage-only layout for a drop: 7 slots instead of 13, with `baseUri` kept in its own mapping. Never exposed externally; it is expanded back to the
-///      unpacked `Drop` for every getter and event so the ABI is unchanged. Schedule fields use uint64 (the range
-///      `_validateDropDuration` already enforced), supplies uint64, prices uint128. `allowance` and `decayRate` keep
-///      full width so no existing value (e.g. an "unlimited" allowance of type(uint256).max) is rejected.
+/// @dev Storage-only layout for a drop: 7 slots instead of 13, with `baseUri` kept in its own mapping. Never exposed
+///      externally; it is expanded back to the unpacked `Drop` for every getter and event so the ABI is unchanged.
+///      Schedule fields and supplies use uint64, prices uint128. `allowance` and `decayRate` keep full width so no
+///      existing value (e.g. an "unlimited" allowance of type(uint256).max) is rejected.
 struct PackedDrop {
     // slot 0
     address payoutReceiver;

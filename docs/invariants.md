@@ -2,7 +2,7 @@
 
 Companion to [Trust Model and Protections](trust-model.md). Transient Labs Stacks 2.8.0.
 
-62 per-call checks, 15 properties inside one contract, 3 that cross contracts, 3 about how a sale is split. Seven of the properties are not enforced on-chain.
+69 per-call checks, 15 properties inside one contract, 3 that cross contracts, 3 about how a sale is split. Seven of the properties are not enforced on-chain.
 
 ---
 
@@ -204,6 +204,18 @@ Per-call checks. Each one is numbered so it can be cited.
 
 #### G-65
 `publicDuration + (numberToMint > remaining / rate ? remaining : rate * numberToMint)` · both `_updateDropState` helpers, for positive rates only · marathon extensions are capped at the remaining `uint64.max` endpoint allowance, compared before multiplication; at the ceiling, purchases still succeed and the schedule stops extending
+
+#### G-66
+`if (listing.openTime > type(uint40).max || listing.startTime > type(uint40).max || listing.duration > type(uint40).max) revert TimestampTooLarge();` · `TLAuctionHouse._storeListing` · listing times fit the packed `uint40` fields; nothing is truncated on write
+
+#### G-67
+`if (listing.reservePrice > type(uint128).max || listing.buyNowPrice > type(uint128).max || listing.highestBid > type(uint128).max) revert AmountTooLarge();` · `TLAuctionHouse._storeListing`, and the same `highestBid` check in `topUpBid` · listing prices and bids fit the packed `uint128` fields
+
+#### G-68
+`if (drop.initialSupply > type(uint64).max || drop.supply > type(uint64).max) revert SupplyTooLarge();` and `if (drop.presaleCost > type(uint128).max || drop.publicCost > type(uint128).max) revert CostTooLarge();` · both `_storeDrop` helpers · drop supplies and prices fit their packed fields
+
+#### G-69
+`if (minGas != 0 && gasleft() < minGas + minGas / 63 + ROYALTY_LOOKUP_GAS_OVERHEAD) revert InsufficientGasForRoyalty();` · `TLAuctionHouse._checkRoyaltyLookupGas`, before every royalty lookup in settlement, buy now, and `getRoyalty` · a caller can't starve the royalty lookup below `minRoyaltyLookupGas` to skip royalties
 
 ---
 
@@ -427,7 +439,7 @@ On-chain: **No**
 
 **Caller side** — `TLAuctionHouse._quoteRoyalties` passes the arrays `getRoyalty` returned to `_capRoyalties`, which trusts them and then caps them (`I-14`).
 
-**Callee side** — `RoyaltyLookup.getRoyalty` and `getRoyaltyView` return the NFT's `royaltyInfo` as a one-entry schedule, and nothing else. A reverting `royaltyInfo`, or one that fails for any other reason (including burning all forwarded gas), yields empty arrays; a malformed successful response reverts the helper, which the auction house catches as no royalty. The auction house does not call `royaltyInfo` itself, forwards all remaining gas to the helper after reverting with `InsufficientGasForRoyalty` if at least `minRoyaltyLookupGas` cannot be forwarded (HEX-001), and a reverting helper results in no royalty.
+**Callee side** — `RoyaltyLookup.getRoyalty` and `getRoyaltyView` return the NFT's `royaltyInfo` as a one-entry schedule, and nothing else. A reverting `royaltyInfo`, or one that fails for any other reason (including burning all forwarded gas), yields empty arrays; a malformed successful response reverts the helper, which the auction house catches as no royalty. The auction house does not call `royaltyInfo` itself, forwards all remaining gas to the helper after reverting with `InsufficientGasForRoyalty` if at least `minRoyaltyLookupGas` cannot be forwarded, and a reverting helper results in no royalty.
 
 **If violated** — The auction house caps and pays a schedule that did not come from the token's `royaltyInfo`.
 

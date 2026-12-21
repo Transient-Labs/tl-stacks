@@ -1,8 +1,8 @@
 # Trust Model and Protections
 
-Transient Labs Stacks, version 2.8.0 (`v2.8.0` at `484d7ca`). Solidity 0.8.30.
+Transient Labs Stacks, version 2.8.0. Solidity 0.8.30.
 
-This document describes who is trusted, what the contracts enforce, and where a protection stops. Line references point at the source. Statements taken from `README.md` rather than from a check in the code are marked as operational practice.
+This document describes who is trusted, what the contracts enforce, and where a protection stops. Function references point at the source. Statements taken from `README.md` rather than from a check in the code are marked as operational practice.
 
 [entry-points.md](entry-points.md) lists every state-changing function and who can call it. [invariants.md](invariants.md) is the check-by-check list, including the properties the code does not enforce.
 
@@ -130,8 +130,8 @@ There is no protocol token. ETH is always an allowed currency. Any other currenc
   <text x="197.0" y="127.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">mint edition</text>
   <rect x="234.7" y="128.0" width="28.0" height="6.0" rx="1" fill="#F8F9FB"/>
   <text x="248.7" y="133.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">pay seller</text>
-  <rect x="349.8" y="130.0" width="37.6" height="6.0" rx="1" fill="#F8F9FB"/>
-  <text x="368.6" y="135.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">registry quote</text>
+  <rect x="335.6" y="131.0" width="30.4" height="6.0" rx="1" fill="#F8F9FB"/>
+  <text x="350.8" y="136.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">royaltyInfo</text>
   <rect x="75.6" y="130.0" width="28.0" height="6.0" rx="1" fill="#F8F9FB"/>
   <text x="89.6" y="135.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">read owner</text>
 </svg>
@@ -151,7 +151,7 @@ Five roles show up in these contracts. Each one is a different address, and a de
 
 `CreatorLookup` has no owner and no writable state. It returns the NFT contract's current `owner()` and ignores the token id (`CreatorLookup.getCreator`).
 
-Operational practice, from the README: contracts are deployed with CREATE2, constructor arguments start as defaults, an EOA configures them, then ownership is transferred to a multisig. The two-step transfer is what the multisig must accept. Nothing in the source delays the configuration calls that happen before that acceptance, or the operational calls that happen after it.
+Ownership policy: in production, each sales contract's owner is a Transient Labs multisig. Contracts are deployed with CREATE2, constructor arguments start as defaults, an EOA configures them, then ownership is transferred to the multisig, which completes the two-step transfer with `acceptOwnership`. The source does not require the owner to be a multisig, and nothing delays the configuration calls made before that acceptance or the operational calls made after it. Multisig approval is the control on owner actions.
 
 There is no timelock on any operational function.
 
@@ -163,7 +163,7 @@ The protocol owner is trusted. Two-step transfer protects **who becomes owner**.
 
 On the auction house the owner can, in one transaction:
 
-- Set `payoutGasLimit` to any nonzero value, including while paused. It starts at `1e5` (the previous constant) and applies live to each automatic ETH payment/refund. An excessive setting may leave insufficient gas to finish a transaction; a small setting may cause otherwise valid receivers to receive credits instead. Explicit claims and ERC-20 payments do not use this allowance.
+- Set `payoutGasLimit` to any nonzero value, including while paused. It starts at `1e5` (the allowance previously hard-coded) and applies live to each automatic ETH payment/refund. An excessive setting may leave insufficient gas to finish a transaction; a small setting may cause otherwise valid receivers to receive credits instead. Explicit claims and ERC-20 payments do not use this allowance.
 - Set `protocolFeeBps` up to 500 (5%). The cap is checked at the only write (`TLAuctionHouse.setProtocolFeeSettings`). Settlement reads the **current** rate, not the rate at listing time (`TLAuctionHouse._completeSale`).
 - Point `creatorLookup` and `royaltyLookup` at new contracts (`setCreatorLookup`, `setRoyaltyLookup`). Existing listings are not snapshotted.
 - Point the sanctions oracle at a new contract, or at `address(0)` to disable checks.
@@ -174,7 +174,7 @@ On the auction house the owner can, in one transaction:
 On each stacks contract the owner can:
 
 - Set the flat ETH `protocolFee` with **no upper bound** (`_setProtocolFeeSettings` in `TLStacks721` and `TLStacks1155`). Seller-fee rates are capped at 5% in the same function.
-- Waive the seller fee for an explicitly supplied current `expectedRound`, including an empty round. The waiver is not cleared on that round. A new round starts unwaved.
+- Waive the seller fee for an explicitly supplied current `expectedRound`, including an empty round. The waiver is not cleared on that round. A new round starts unwaived.
 - Allowlist currencies, swap the sanctions oracle, and pause.
 - Call `withdrawFunds` for any currency, including ETH. The function is not pause-gated. The contracts are written not to escrow user funds. The owner can still pull any balance that is sitting on the contract.
 
@@ -255,6 +255,7 @@ These hold because every write site checks them, or because the only payout path
 | Seller fee on mints ≤ 5% of the token price | `ethSellerFeeBps` and `erc20SellerFeeBps` writes | Both stacks contracts. A waived round pays 0. The fee rounds down per purchase, so split purchases can pay up to one base unit less each (see the README). |
 | Auction fee + royalty cap < 100% | Constants 500 + 1000 < 10_000 | The subtractions in `TLAuctionHouse._completeSale` |
 | `supply <= initialSupply` on a stored drop | Configure requires equality; purchases only decrease `supply`; supply cuts cannot go below the number minted | Both stacks contracts |
+| Stored value ranges | `_storeListing` and `_storeDrop` revert instead of truncating: listing prices and bids ≤ `uint128`, listing times ≤ `uint40`, drop supplies ≤ `uint64`, drop prices ≤ `uint128` | Every listing and drop write |
 | Active-round conservation | `initialSupply == supply + Σ minted` for the current round | Both stacks contracts, while the drop is stored |
 
 Consequences, when those bounds hold:
@@ -308,8 +309,8 @@ Each dependency has a failure mode. The auction house and the stacks contracts d
 
 | Dependency | What the contracts assume | If it fails or lies |
 |------------|---------------------------|---------------------|
-| Sanctions oracle (`SanctionsCompliance._isSanctioned`) | `isSanctioned` is a current boolean. `address(0)` disables checks. | A revert halts the call. There is no try/catch. The owner can point this at any address. |
-| ERC-2981 on the NFT, via `RoyaltyLookup` | `royaltyInfo` returns the royalty for `value`. | A reverting call, or a call that fails by burning all the gas it is forwarded, returns an empty schedule. A malformed successful response reverts the helper, which the auction house catches as no royalty. A reverting helper, or an unset auction-house `royaltyLookup`, results in no royalty. A sale that cannot forward at least `minRoyaltyLookupGas` reverts with `InsufficientGasForRoyalty` (HEX-001). The lookup then gets all remaining gas; a lookup that needs more than the floor can still be starved by a caller above the floor, in which case the sale pays no royalty. |
+| Sanctions oracle (`SanctionsCompliance._isSanctioned`) | `isSanctioned` is a current boolean. `address(0)` disables checks. | A revert halts the call. There is no try/catch. The owner can point this at any address. Nothing on-chain shows whether the list is current, so keeping the oracle maintained is an operational duty (see §12). |
+| ERC-2981 on the NFT, via `RoyaltyLookup` | `royaltyInfo` returns the royalty for `value`. | A reverting call, or a call that fails by burning all the gas it is forwarded, returns an empty schedule. A malformed successful response reverts the helper, which the auction house catches as no royalty. A reverting helper, or an unset auction-house `royaltyLookup`, results in no royalty. A sale that cannot forward at least `minRoyaltyLookupGas` reverts with `InsufficientGasForRoyalty`. The lookup then gets all remaining gas; a lookup that needs more than the floor can still be starved by a caller above the floor, in which case the sale pays no royalty. A lookup that burns all of its gas still leaves the transaction needing enough gas to finish, which can take millions of gas (see the README). |
 | `CreatorLookup` | The collection's current owner is the creator of every token. | Lookup failure is treated as a **secondary** sale, so royalties are quoted. A match with the seller is a **primary** sale, and royalties are skipped. |
 | Creator `externalMint` | The mint delivers the tokens or reverts. The implementation is `tl-creator-contracts` 4.1.1, outside this repo. | A revert rolls the purchase back, including payment. |
 | ERC-721 `transferFrom` / `ownerOf` | The token moves, and `ownerOf` afterwards equals the recipient. | `NftTransferFailed` if `ownerOf` disagrees. A token that callbacks during `transferFrom` hits `nonReentrant` on the escrow functions and on `updatePayoutReceiver`. |
@@ -353,7 +354,7 @@ The source leaves these as operational conditions. They are the checks that make
 1. The three sales-contract owners are the intended multisigs, and each pending `transferOwnership` has been accepted.
 2. `protocolFeeBps`, both seller-fee rates, and the flat `protocolFee` are the intended numbers. The flat fee has no on-chain maximum.
 3. `creatorLookup` is the deployed `CreatorLookup`, `royaltyLookup` points at the deployed `RoyaltyLookup`, and `minRoyaltyLookupGas` is a sensible floor for the `royaltyInfo` implementations of the collections expected to trade.
-4. The sanctions oracle is the intended Chainalysis oracle, or `address(0)` if checks are meant to be off.
+4. The sanctions oracle is a maintained oracle, either a replacement for the Chainalysis Ethereum oracle (unmaintained since March 18, 2026, per the audit) or one Transient Labs runs, or `address(0)` if checks are meant to be off.
 5. Every allowlisted ERC-20 is a standard token: no transfer fee, no rebase, no balance that moves by itself. Decimals should be high enough that a 5% bid step is meaningful.
 6. Each creator contract has granted `APPROVED_MINT_CONTRACT` to the stacks contract that should mint for it, and its `ADMIN_ROLE` holders are the people who should be able to rewrite a live drop.
 7. Users who need an exit during a pause know that `delist` (no bid), `cancelUnsettledAuction` (high bidder after 7 days; seller after 30 days), `claimFunds`, and `claimNft` stay open, and that `settleAuction` does not.

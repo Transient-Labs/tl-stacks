@@ -257,7 +257,7 @@ contract TLAuctionHouseEdgeTest is Test {
         assertEq(ah.claimableFunds(payout, address(currency)), 0);
     }
 
-    /// @dev OBS-014: `updatePayoutReceiver` is `nonReentrant`, so a callback during an NFT transfer cannot change the
+    /// @dev `updatePayoutReceiver` is `nonReentrant`, so a callback during an NFT transfer cannot change the
     ///      listing mid-call. The listing reverts atomically, and a normal listing's event matches storage.
     function test_callbackPayoutUpdate_blockedDuringListing() public {
         AuditRecoveryNFT token = new AuditRecoveryNFT();
@@ -277,7 +277,7 @@ contract TLAuctionHouseEdgeTest is Test {
         _assertListingEvent(ITLAuctionHouseEvents.ListingConfigured.selector, address(token), payout);
     }
 
-    /// @dev OBS-014: a refunded bidder that is also the seller cannot change the payout receiver from its refund
+    /// @dev a refunded bidder that is also the seller cannot change the payout receiver from its refund
     ///      callback. The refund is credited instead, and the bid event matches storage.
     function test_callbackPayoutUpdate_blockedDuringRefund() public {
         AuditRecoveryNFT token = new AuditRecoveryNFT();
@@ -296,7 +296,7 @@ contract TLAuctionHouseEdgeTest is Test {
         assertEq(ah.claimableFunds(address(callbackSeller), address(0)), 1 ether);
     }
 
-    /// @dev OBS-014: a currency callback cannot change the payout receiver during a top-up; the top-up reverts
+    /// @dev a currency callback cannot change the payout receiver during a top-up; the top-up reverts
     ///      atomically, and a normal top-up's event matches storage.
     function test_callbackPayoutUpdate_blockedDuringTopUp() public {
         AuditRecoveryNFT token = new AuditRecoveryNFT();
@@ -661,7 +661,7 @@ contract TLAuctionHouseEdgeTest is Test {
     // TIMING
     /////////////////////////////////////////////////////////////////////
 
-    /// @dev HEX-020: an incumbent cannot invalidate a pending minimum bid with a last-second top up.
+    /// @dev an incumbent cannot invalidate a pending minimum bid with a last-second top up.
     function test_topUpBid_cannotSnipeChallenger() public {
         uint256 lid = _listEth(ListingType.RESERVE_AUCTION, 0, 1 hours);
         _bid(bidder1, 1 ether, lid);
@@ -680,7 +680,7 @@ contract TLAuctionHouseEdgeTest is Test {
         assertEq(l.startTime + l.duration, block.timestamp + ah.EXTENSION_TIME());
     }
 
-    /// @dev HEX-020: arbitrary positive top ups work before the cutoff, across currencies and auction modes.
+    /// @dev arbitrary positive top ups work before the cutoff, across currencies and auction modes.
     function testFuzz_topUpBid_windowBoundary(uint8 typeSeed, bool erc20, uint256 amount) public {
         amount = bound(amount, 1, 10 ether);
         ListingType type_ = typeSeed % 3 == 0
@@ -970,7 +970,7 @@ contract TLAuctionHouseEdgeTest is Test {
     // HIGH-UNIT PERCENTAGE CALCULATIONS
     /////////////////////////////////////////////////////////////////////
 
-    /// @dev HEX-018: a representable percentage must not overflow before division.
+    /// @dev a representable percentage must not overflow before division.
     function testFuzz_highUnitProtocolFee(uint256 value, bool fixedPrice) public {
         value = bound(value, type(uint128).max / 2, type(uint128).max); // prices and bids are stored as uint128
         ah.setProtocolFeeSettings(feeReceiver, 500);
@@ -998,7 +998,7 @@ contract TLAuctionHouseEdgeTest is Test {
         assertEq(nft.ownerOf(TOKEN), bidder1);
     }
 
-    /// @dev HEX-018: quote and settlement share a full-precision aggregate royalty cap.
+    /// @dev quote and settlement share a full-precision aggregate royalty cap.
     function testFuzz_highUnitRoyaltyCap(uint256 value) public {
         value = bound(value, type(uint128).max / 2, type(uint128).max); // prices and bids are stored as uint128
         ah.setProtocolFeeSettings(feeReceiver, 500);

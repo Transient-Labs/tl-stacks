@@ -172,7 +172,7 @@ contract RoyaltyStarvationTest is Test {
         return artist.balance - 1 + ah.claimableFunds(artist, address(0));
     }
 
-    /// @dev HEX-001 sweep: across the gas amount where the upfront check starts passing, every settleAuction attempt
+    /// @dev sweep: across the gas amount where the upfront check starts passing, every settleAuction attempt
     ///      either reverts or pays the royalty; none settles without it
     function test_settle_gasSweepNeverSkipsRoyalty() public {
         _nft(20_000);

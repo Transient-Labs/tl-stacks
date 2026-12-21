@@ -224,7 +224,7 @@ contract TLStacks721EdgeTest is Test, DropErrors {
         assertEq(feeReceiver.balance, 100 ether + 1 ether * 500 / BASIS);
     }
 
-    /// @dev HEX-022: both configuration routes validate the complete sum, not individual field widths.
+    /// @dev both configuration routes validate the complete sum, not individual field widths.
     function testFuzz_scheduleLimit(uint64 start, uint64 presale, uint64 duration, bool updating) public {
         if (updating) _configure(DropType.REGULAR, 10, 0, 0);
         Drop memory previous = stacks.getDrop(address(nft));
@@ -278,7 +278,7 @@ contract TLStacks721EdgeTest is Test, DropErrors {
         assertEq(nft.balanceOf(buyer), 1);
     }
 
-    /// @dev OBS-023: positive extensions cap at the uint64 schedule ceiling instead of reverting purchases
+    /// @dev positive extensions cap at the uint64 schedule ceiling instead of reverting purchases
     function test_scheduleLimit_marathonExtension() public {
         Drop memory drop = _drop(DropType.REGULAR, 10, 0, 0);
         drop.dropType = DropType.VELOCITY;
@@ -320,7 +320,7 @@ contract TLStacks721EdgeTest is Test, DropErrors {
         assertEq(uint8(stacks.getDropPhase(address(nft))), uint8(DropPhase.PUBLIC_SALE));
     }
 
-    /// @dev HEX-022: an invalid duration update leaves the drop usable.
+    /// @dev an invalid duration update leaves the drop usable.
     function test_scheduleLimit_rejectsOverflowingUpdate() public {
         _configure(DropType.REGULAR, 10, 0, 0);
         vm.prank(admin);
@@ -344,7 +344,7 @@ contract TLStacks721EdgeTest is Test, DropErrors {
         assertEq(nft.balanceOf(buyer), 1);
     }
 
-    /// @dev HEX-022/OBS-023: a huge positive rate caps the schedule at the uint64 ceiling on the first mint
+    /// @dev a huge positive rate caps the schedule at the uint64 ceiling on the first mint
     function test_scheduleLimit_hugeMarathonRateCapsAtCeiling() public {
         _configure(DropType.VELOCITY, 10, 0, type(int256).max);
         uint256 startTime = stacks.getDrop(address(nft)).startTime;
@@ -403,7 +403,7 @@ contract TLStacks721EdgeTest is Test, DropErrors {
         assertEq(stacks.getDropRound(address(nft)), 2);
     }
 
-    /// @dev HEX-034: regular and selectable purchases support representable fees at high raw token values.
+    /// @dev regular and selectable purchases support representable fees at high raw token values.
     function testFuzz_highUnitSellerFee(uint256 cost, bool selectable) public {
         cost = bound(cost, type(uint128).max / 2, type(uint128).max); // drop prices are stored as uint128
         MockERC20 coin = new MockERC20(buyer);
@@ -613,7 +613,7 @@ contract TLStacks1155EdgeTest is Test, DropErrors {
         vm.stopPrank();
     }
 
-    /// @dev HEX-021: missing token IDs cannot acquire drop terms, including zero and far-future IDs.
+    /// @dev missing token IDs cannot acquire drop terms, including zero and far-future IDs.
     function testFuzz_configureDrop_rejectsUncreatedToken(uint256 tokenId, bool zeroId) public {
         tokenId = zeroId ? 0 : bound(tokenId, 3, type(uint256).max);
         vm.expectRevert(TokenDoesntExist.selector);
@@ -623,7 +623,7 @@ contract TLStacks1155EdgeTest is Test, DropErrors {
         assertEq(stacks.getDropRound(address(nft), tokenId), 0);
     }
 
-    /// @dev HEX-021: creation by a successor cannot activate a predecessor's attempted future-token drop.
+    /// @dev creation by a successor cannot activate a predecessor's attempted future-token drop.
     function test_configureDrop_futureTokenAfterOwnershipTransfer() public {
         uint256 futureToken = 3;
         vm.expectRevert(TokenDoesntExist.selector);
@@ -686,7 +686,7 @@ contract TLStacks1155EdgeTest is Test, DropErrors {
         assertEq(nft.balanceOf(buyer, TOKEN), 6);
     }
 
-    /// @dev HEX-022: both configuration routes validate the complete sum, not individual field widths.
+    /// @dev both configuration routes validate the complete sum, not individual field widths.
     function testFuzz_scheduleLimit(uint64 start, uint64 presale, uint64 duration, bool updating) public {
         if (updating) _configure(TOKEN, 10);
         Drop1155 memory previous = stacks.getDrop(address(nft), TOKEN);
@@ -740,7 +740,7 @@ contract TLStacks1155EdgeTest is Test, DropErrors {
         assertEq(nft.balanceOf(buyer, TOKEN), 1);
     }
 
-    /// @dev OBS-023: positive extensions cap at the uint64 schedule ceiling instead of reverting purchases
+    /// @dev positive extensions cap at the uint64 schedule ceiling instead of reverting purchases
     function test_scheduleLimit_marathonExtension() public {
         Drop1155 memory drop = _drop(10);
         drop.dropType = DropType.VELOCITY;
@@ -782,7 +782,7 @@ contract TLStacks1155EdgeTest is Test, DropErrors {
         assertEq(uint8(stacks.getDropPhase(address(nft), TOKEN)), uint8(DropPhase.PUBLIC_SALE));
     }
 
-    /// @dev HEX-022: an invalid duration update leaves the drop usable.
+    /// @dev an invalid duration update leaves the drop usable.
     function test_scheduleLimit_rejectsOverflowingUpdate() public {
         _configure(TOKEN, 3);
         vm.prank(admin);
@@ -795,7 +795,7 @@ contract TLStacks1155EdgeTest is Test, DropErrors {
         assertEq(nft.balanceOf(buyer, TOKEN), 1);
     }
 
-    /// @dev HEX-034: a representable seller fee must not overflow its intermediate multiplication.
+    /// @dev a representable seller fee must not overflow its intermediate multiplication.
     function testFuzz_highUnitSellerFee(uint256 cost) public {
         cost = bound(cost, type(uint128).max / 2, type(uint128).max); // drop prices are stored as uint128
         MockERC20 coin = new MockERC20(buyer);

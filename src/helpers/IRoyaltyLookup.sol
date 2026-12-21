@@ -5,16 +5,15 @@ pragma solidity 0.8.30;
 /// @notice Interface for royalty lookup helper contracts that help the TLAuctionHouse determine the royalty to pay
 /// @author Transient Labs, Inc.
 interface IRoyaltyLookup {
-    /// @notice Function to lookup the creator address for a given token
-    /// @dev Should attempt to use the royalty registry under the hood where possible
+    /// @notice Function to look up the royalty recipients and amounts for a sale of a given token
+    /// @dev Called by `TLAuctionHouse` during settlement
     function getRoyalty(address nftAddress, uint256 tokenId, uint256 value)
         external
         returns (address payable[] memory recipients, uint256[] memory amounts);
 
     /// @notice Function to look up royalties for a given token in a read-only context
-    /// @dev Should attempt to use the royalty registry under the hood where possible. Integrations previewing an
-    ///      auction-house payout should call `TLAuctionHouse.getRoyalty`; a direct `eth_call` to this function must
-    ///      set `from` to the auction-house address so caller-dependent recipient filtering matches settlement.
+    /// @dev Integrations previewing an auction-house payout should call `TLAuctionHouse.getRoyalty`, which applies
+    ///      the same filtering and caps as settlement
     function getRoyaltyView(address nftAddress, uint256 tokenId, uint256 value)
         external
         view

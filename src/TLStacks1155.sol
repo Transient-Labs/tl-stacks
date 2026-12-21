@@ -163,12 +163,14 @@ contract TLStacks1155 is
     /// @dev Reverts if
     ///     - startTime + presaleDuration + publicDuration exceeds type(uint64).max
     ///     - the token id has not been created on the NFT contract
-    ///     - the payout receiver is the zero address or sanctioned
+    ///     - the payout receiver is the zero address, this contract, or sanctioned
     ///     - the `dropType` is `NOT_CONFIGURED` or `SELECTABLE` (selectable drops are only supported for ERC-721)
     ///     - the currency is not on the allowlist (native currency is always allowed)
     ///     - a drop is already configured and live
-    ///     - the `intiialSupply` does not equal the `supply`
-    ///     - the `decayRate` is non-zero and there is a presale configured
+    ///     - the `initialSupply` does not equal the `supply`
+    ///     - the `decayRate` is `int256.min`, or non-zero on a non-velocity drop
+    ///     - a velocity drop has a presale
+    ///     - the supply exceeds `uint64` or a cost exceeds `uint128` (`SupplyTooLarge`, `CostTooLarge`)
     /// @param nftAddress The nft contract address
     /// @param tokenId The token id of the ERC-1155 token
     /// @param drop The drop to configure
@@ -421,6 +423,10 @@ contract TLStacks1155 is
         emit DropUpdated(nftAddress, tokenId, drop);
     }
 
+    /// @notice Function to close a drop and start a new round
+    /// @dev Caller must be the nft contract owner or an admin on the contract. Not gated by pause.
+    /// @param nftAddress The nft contract address
+    /// @param tokenId The token id of the ERC-1155 token
     function closeDrop(address nftAddress, uint256 tokenId) external nonReentrant {
         if (!_isDropAdmin(nftAddress)) revert NotDropAdmin();
 
@@ -498,7 +504,7 @@ contract TLStacks1155 is
             uint256 numberCanMint;
             if (dropPhase == DropPhase.PRESALE) {
                 bytes32 hashedRecipient = keccak256(abi.encode(recipient));
-                bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(hashedRecipient, presaleNumberCanMint)))); // double hash to prevent second preimage attack: https://github.com/@openzeppelin-contracts-5.6.1/@openzeppelin-contracts-5.6.1-contracts/issues/3091
+                bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(hashedRecipient, presaleNumberCanMint)))); // double hash to prevent second preimage attack: https://github.com/OpenZeppelin/openzeppelin-contracts/issues/3091
                 if (!MerkleProof.verify(proof, drop.presaleMerkleRoot, leaf)) revert NotOnAllowlist();
                 numberCanMint = _getNumberCanMint(presaleNumberCanMint, numberMinted, drop.supply);
             } else if (dropPhase == DropPhase.PUBLIC_SALE) {
@@ -645,7 +651,7 @@ contract TLStacks1155 is
                 || OwnableAccessControlUpgradeable(nftAddress).hasRole(ADMIN_ROLE, msg.sender));
     }
 
-    /// @notice Intenral function to check if this contract is an approved mint contract
+    /// @notice Internal function to check if this contract is an approved mint contract
     /// @param nftAddress The nft contract address
     /// @return bool Boolean indicating if this contract is approved or not
     function _isApprovedMintContract(address nftAddress) internal view returns (bool) {
@@ -790,7 +796,7 @@ contract TLStacks1155 is
         _numberMinted[nftAddress][tokenId][round][recipient][phase] += numberToMint;
     }
 
-    /// @notice Internal function to distribute funds for a _purchase
+    /// @notice Internal function to distribute funds for a purchase
     /// @param nftAddress The nft contract address
     /// @param tokenId The nft token id
     /// @param round The drop round, used to check if the seller fee is waived

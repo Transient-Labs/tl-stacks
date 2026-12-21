@@ -47,9 +47,7 @@ contract RoyaltyLookup is IRoyaltyLookup {
     /// @notice Internal function to get royalty info based on ERC-2981 specification
     /// @dev A reverting NFT yields empty arrays. A successful call with malformed return data reverts this lookup
     ///      while decoding; `TLAuctionHouse` calls this contract inside `try/catch`, so that sale pays no royalty.
-    ///      This contract does not guard against being starved of gas: `TLAuctionHouse` checks up front that at
-    ///      least `minRoyaltyLookupGas` can be forwarded and then calls this contract with all remaining gas
-    ///      (HEX-001). A failure here returns no royalty instead of reverting.
+    ///      Gas starvation is guarded by `TLAuctionHouse`, not here.
     function _getERC2981RoyaltyInfo(address nftAddress, uint256 tokenId, uint256 value)
         internal
         view

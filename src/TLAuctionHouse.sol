@@ -126,6 +126,7 @@ contract TLAuctionHouse is
     ///      - the initial auction duration cannot exceed `MAX_AUCTION_DURATION`; later bid extensions are uncapped
     ///      - private sales must specify a recipient that isn't zero, this contract, or sanctioned
     ///      - reserve auctions with buy now must have a buy now price greater than the reserve price
+    ///      - prices must fit in `uint128` and times in `uint40` (`AmountTooLarge`, `TimestampTooLarge`)
     ///      - the token is escrowed upon listing
     ///      - if the auction house isn't approved for the token, escrowing will fail, so no need to check for that explicitly
     /// @param config The listing configuration (see `ListingConfig`)
@@ -401,6 +402,8 @@ contract TLAuctionHouse is
     /// @dev Settlement either fully completes or reverts. If an auction can't be settled, the highest bidder can
     ///      cancel it after `SETTLEMENT_GRACE_PERIOD`, and the seller can cancel it after
     ///      `SELLER_SETTLEMENT_GRACE_PERIOD`, via `cancelUnsettledAuction`.
+    /// @dev On a secondary sale, reverts with `InsufficientGasForRoyalty` if too little gas is left to forward
+    ///      `minRoyaltyLookupGas` to the royalty lookup. Callers should estimate gas rather than use a fixed limit.
     /// @param nftAddress The nft contract address
     /// @param tokenId The nft token id
     function settleAuction(address nftAddress, uint256 tokenId) external nonReentrant whenNotPaused {
@@ -490,6 +493,8 @@ contract TLAuctionHouse is
     ///      - the listing must be open
     ///      - the nft must be delivered to the recipient before any funds are released to the seller
     ///      - royalties are paid out for secondary sales, where the creator of the token is not the seller
+    /// @dev On a secondary sale, reverts with `InsufficientGasForRoyalty` if too little gas is left to forward
+    ///      `minRoyaltyLookupGas` to the royalty lookup. Callers should estimate gas rather than use a fixed limit.
     /// @param nftAddress The nft contract address
     /// @param tokenId The nft token id
     /// @param recipient The recipient that will receive the NFT
@@ -555,9 +560,11 @@ contract TLAuctionHouse is
         _claimFunds(msg.sender, currencyAddress, to);
     }
 
-    /// @notice Anyone may retry a funded credit, paying only its original beneficiary.
-    /// @dev Available while paused. Failed transfers revert and preserve the credit. No caller can redirect it.
-    ///      Beneficiary/destination screening remains required; an oracle error reverts.
+    /// @notice Function for anyone to retry paying a credit to its original beneficiary
+    /// @dev Not gated by pause. A failed transfer reverts and preserves the credit. Only the beneficiary can
+    ///      redirect funds, via `claimFunds`.
+    /// @param beneficiary The account the credit belongs to, which also receives the funds
+    /// @param currencyAddress The currency to retry (zero address == ETH)
     function retryPayout(address beneficiary, address currencyAddress) external nonReentrant {
         _claimFunds(beneficiary, currencyAddress, beneficiary);
     }
@@ -619,9 +626,7 @@ contract TLAuctionHouse is
     }
 
     /// @notice Set the minimum gas that must be forwardable to the royalty lookup, or 0 to disable the check
-    /// @dev Requires owner. May be changed while paused. See _checkRoyaltyLookupGas for what the check does.
-    ///      Unlike payoutGasLimit, 0 is allowed: it turns the check off if future gas repricing ever makes the
-    ///      floor a problem.
+    /// @dev Requires owner. May be changed while paused. See `_checkRoyaltyLookupGas`.
     /// @param newMinRoyaltyLookupGas The minimum forwardable gas, or 0 to disable
     function setMinRoyaltyLookupGas(uint256 newMinRoyaltyLookupGas) external onlyOwner {
         uint256 previousMinGas = minRoyaltyLookupGas;
@@ -742,6 +747,8 @@ contract TLAuctionHouse is
     /// @notice Function to get the royalty amounts that will be paid on a secondary sale
     /// @dev Capped the same way as royalties paid out on a sale (see `_capRoyalties`). A royalty payable to this
     ///      contract is omitted because it owns listed NFTs only while they are in escrow.
+    /// @dev Reverts with `InsufficientGasForRoyalty` if too little gas is left to forward `minRoyaltyLookupGas` to
+    ///      the royalty lookup, rather than reporting no royalty
     /// @param nftAddress The nft contract address
     /// @param tokenId The nft token id
     /// @param value The value to check against
@@ -798,7 +805,7 @@ contract TLAuctionHouse is
 
         address previousClaimant = claimableNft[config.nftAddress][config.tokenId];
         if (previousClaimant != address(0)) {
-            // NFT was somehow claimed if the check above this works
+            // the nft left escrow some other way, so the old claim can't be allowed to withdraw the new listing
             delete claimableNft[config.nftAddress][config.tokenId];
             emit NftClaimRetired(config.nftAddress, config.tokenId, previousClaimant, msg.sender);
         }
@@ -1030,12 +1037,10 @@ contract TLAuctionHouse is
         }
     }
 
-    /// @notice Reverts if too little gas is left to forward at least minRoyaltyLookupGas to the royalty lookup
-    /// @dev HEX-001: checked BEFORE the call, so the check never depends on how the lookup fails. Under EIP-150 a
-    ///      callee receives at most 63/64 of the gas left at the call, so forwarding at least M needs about
-    ///      M + M/63 gas here; ROYALTY_LOOKUP_GAS_OVERHEAD covers the call's own cost. The lookup itself is then
-    ///      called with all remaining gas (no cap), so repricing that makes lookups more expensive does not by
-    ///      itself drop royalties. 0 disables the check.
+    /// @notice Reverts if too little gas is left to forward at least `minRoyaltyLookupGas` to the royalty lookup
+    /// @dev Checked before the call so the result doesn't depend on how the lookup fails. Under EIP-150 a callee gets
+    ///      at most 63/64 of the gas left, so forwarding M needs about M + M/63, plus `ROYALTY_LOOKUP_GAS_OVERHEAD`
+    ///      for the call itself. 0 disables the check.
     function _checkRoyaltyLookupGas() private view {
         uint256 minGas = minRoyaltyLookupGas;
         if (minGas != 0 && gasleft() < minGas + minGas / 63 + ROYALTY_LOOKUP_GAS_OVERHEAD) {
@@ -1044,10 +1049,9 @@ contract TLAuctionHouse is
     }
 
     /// @notice Internal function to determine royalties before transferring the NFT
-    /// @dev Royalties are capped by _capRoyalties. An unset (codeless) royalty lookup disables royalties. The lookup
-    ///      gets all remaining gas. If it fails for any reason (revert, INVALID, a state write under STATICCALL, or
-    ///      running out of gas) the sale pays no royalty rather than reverting; a starved caller is caught up front
-    ///      by _checkRoyaltyLookupGas instead.
+    /// @dev An unset (codeless) royalty lookup disables royalties. The lookup gets all remaining gas, with no cap, and
+    ///      if it fails for any reason the sale pays no royalty. A starved caller is rejected up front by
+    ///      `_checkRoyaltyLookupGas`.
     function _quoteRoyalties(address nftAddress, uint256 tokenId, uint256 value)
         private
         returns (address payable[] memory recipients, uint256[] memory amounts)

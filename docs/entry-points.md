@@ -2,7 +2,7 @@
 
 Companion to [Trust Model and Protections](trust-model.md). Transient Labs Stacks 2.8.0.
 
-65 state-changing functions: 8 callable by anyone, 29 limited to a stored role, 28 limited to an owner.
+64 state-changing functions: 8 callable by anyone, 29 limited to a stored role, 27 limited to an owner.
 
 Inherited `Ownable` / `Ownable2Step` functions are included. They are not declared in `src/`, and they are callable on the deployed contracts. View and pure functions are omitted.
 
@@ -78,6 +78,7 @@ NFT grants `APPROVED_MINT_CONTRACT`; caller is the NFT `owner` or `ADMIN_ROLE`
 | Caller | Buyer (private sales still deliver only to `listing.recipient`) |
 | Parameters | `nftAddress`, `tokenId`, `recipient`, `currencyAddress`, `maxPrice`, `expectedListingId` (user-controlled) |
 | Call chain | `→ TLAuctionHouse._escrowFunds() → TLAuctionHouse._completeSale() → CreatorLookup.getCreator() / RoyaltyLookup.getRoyalty() → TLAuctionHouse._transferNft() → TLAuctionHouse._payout()` |
+| Gas | Same royalty gas floor as `settleAuction` |
 | State modified | deletes `_listings[nft][token]`; may credit `claimableFunds` |
 | Value flow | Buyer → auction house (`buyNowPrice`); house → protocol fee receiver, royalty recipients, `payoutReceiver` |
 | Reentrancy guard | yes |
@@ -90,6 +91,7 @@ NFT grants `APPROVED_MINT_CONTRACT`; caller is the NFT `owner` or `ADMIN_ROLE`
 | Caller | Anyone |
 | Parameters | `nftAddress`, `tokenId` (user-controlled) |
 | Call chain | `→ TLAuctionHouse._completeSale() → CreatorLookup.getCreator() / RoyaltyLookup.getRoyalty() → TLAuctionHouse._transferNft() → TLAuctionHouse._payout()` |
+| Gas | Secondary sales revert with `InsufficientGasForRoyalty` unless `minRoyaltyLookupGas` can be forwarded to the royalty lookup; use gas estimation |
 | State modified | deletes `_listings[nft][token]`; may credit `claimableFunds` |
 | Value flow | Escrowed `highestBid` → protocol fee receiver, royalty recipients, `payoutReceiver`; NFT → `highestBidder` |
 | Reentrancy guard | yes |
@@ -154,18 +156,6 @@ NFT grants `APPROVED_MINT_CONTRACT`; caller is the NFT `owner` or `ADMIN_ROLE`
 | State modified | `_drops[nft][tokenId].supply`, `publicDuration` (velocity), `_numberMinted[nft][tokenId][round][recipient][phase]` |
 | Value flow | Buyer → `drop.payoutReceiver` and `protocolFeeReceiver` |
 | Reentrancy guard | yes |
-
-### `RoyaltyLookup.getRoyalty()`
-
-| Aspect | Detail |
-|--------|--------|
-| Visibility | external view |
-| Caller | Anyone (auction house calls it during settlement, with all remaining gas) |
-| Parameters | `nftAddress`, `tokenId`, `value` (user-controlled) |
-| Call chain | `→ IERC2981.royaltyInfo()` on the NFT; empty schedule if it has no code or the call fails |
-| State modified | None |
-| Value flow | None |
-| Reentrancy guard | no |
 
 ---
 
@@ -239,7 +229,7 @@ Drop admin means `msg.sender` equals the NFT contract's `owner()` or holds `ADMI
 | `TLStacks1155` | `transferOwnership` | new owner | `_pendingOwner` |
 | `TLStacks1155` | `renounceOwnership` | owner only | Reverts with `OwnershipRenunciationDisabled`; ownership is unchanged |
 
-`CreatorLookup` has no state-changing entry point.
+`CreatorLookup` and `RoyaltyLookup` have no state-changing entry points. `RoyaltyLookup.getRoyalty` is a view that reads the NFT's ERC-2981 `royaltyInfo`; the auction house calls it during settlement with all remaining gas.
 
 ---
 
@@ -251,4 +241,4 @@ No `initialize`. Owners are set in the constructors of `TLAuctionHouse`, `TLStac
 
 `list`/`batchList` retire prior `claimableNft` records atomically with verified new custody, emitting `NftClaimRetired(nftAddress, tokenId, previousClaimant, newSeller)`. Failure rolls back retirement. `updatePayoutReceiver` is `nonReentrant`, so no callback during a list, bid, or top-up can change a listing mid-call, and those events emit the listing as written.
 
-`RoyaltyLookup` returns the NFT's direct ERC-2981 royalty; the auction house calls it inside `try/catch` with all remaining gas, after reverting with `InsufficientGasForRoyalty` if at least `minRoyaltyLookupGas` cannot be forwarded (HEX-001), and then filters/caps the result. View and settlement share the policy. A reverting helper, or an unset auction-house `royaltyLookup`, results in no royalty. Presale encoding is specified in [presale-merkle.md](presale-merkle.md).
+`RoyaltyLookup` returns the NFT's direct ERC-2981 royalty; the auction house calls it inside `try/catch` with all remaining gas, after reverting with `InsufficientGasForRoyalty` if at least `minRoyaltyLookupGas` cannot be forwarded, and then filters/caps the result. View and settlement share the policy. A reverting helper, or an unset auction-house `royaltyLookup`, results in no royalty. Presale encoding is specified in [presale-merkle.md](presale-merkle.md).
