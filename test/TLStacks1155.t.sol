@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.28;
+pragma solidity 0.8.30;
 
 import {Test} from "forge-std-1.9.4/Test.sol";
 import {Merkle} from "test/utils/murky/Merkle.sol";
-import {IERC20Errors} from "@openzeppelin-contracts-5.0.2/interfaces/draft-IERC6093.sol";
-import {OwnableUpgradeable} from "@openzeppelin-contracts-upgradeable-5.0.2/access/OwnableUpgradeable.sol";
-import {PausableUpgradeable} from "@openzeppelin-contracts-upgradeable-5.0.2/utils/PausableUpgradeable.sol";
-import {ERC1155TL} from "tl-creator-contracts-3.7.1/erc-1155/ERC1155TL.sol";
+import {IERC20Errors} from "@openzeppelin-contracts-5.6.1/interfaces/draft-IERC6093.sol";
+import {OwnableUpgradeable} from "@openzeppelin-contracts-upgradeable-5.6.1/access/OwnableUpgradeable.sol";
+import {PausableUpgradeable} from "@openzeppelin-contracts-upgradeable-5.6.1/utils/PausableUpgradeable.sol";
+import {ERC1155TL} from "tl-creator-contracts-4.1.1/erc-1155/ERC1155TL.sol";
 import {IChainalysisSanctionsOracle, SanctionsCompliance} from "src/lib/SanctionsCompliance.sol";
 import {TLStacks1155} from "src/TLStacks1155.sol";
 import {ITLStacks1155Events, Drop} from "src/utils/TLStacks1155Utils.sol";
 import {DropPhase, DropType, DropErrors} from "src/utils/CommonUtils.sol";
-import {Receiver} from "test/utils/Receiver.sol";
+import {Receiver, RevertingReceiver} from "test/utils/Receiver.sol";
+import {TransferHelper} from "src/lib/TransferHelper.sol";
+import {CurrencyAllowlist} from "src/lib/CurrencyAllowlist.sol";
 import {MockERC20} from "test/utils/MockERC20.sol";
-import {WETH9} from "test/utils/WETH9.sol";
+import {BlocklistERC20} from "test/utils/BlocklistERC20.sol";
 
 contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
+    uint256 rid; // drop round to purchase from, fetched ahead of any pranks or expected reverts
+
     uint256 constant BASIS = 10_000;
     bytes32 constant MINTER_ROLE = keccak256("APPROVED_MINT_CONTRACT");
     bytes32 constant ADMIN_ROLE = keccak256("ADMIN_ROLE");
 
-    address wethAddress;
     TLStacks1155 stacks;
     ERC1155TL nft;
     MockERC20 coin;
@@ -48,21 +51,21 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
     }
 
     event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
+    event OwnershipTransferStarted(address indexed previousOwner, address indexed newOwner);
     event Paused(address account);
     event Unpaused(address account);
 
     receive() external payable {}
 
     function setUp() public {
-        wethAddress = address(new WETH9());
-        stacks = new TLStacks1155(address(this), address(0), wethAddress, tl, fee);
+        stacks = new TLStacks1155(address(this), address(0), tl, fee, 0, 0);
 
         address[] memory empty = new address[](0);
         address[] memory mintAddrs = new address[](1);
         mintAddrs[0] = address(stacks);
 
         nft = new ERC1155TL(false);
-        nft.initialize("LFG Bro", "LFG", "", nftOwner, 1_000, nftOwner, empty, false, address(0));
+        nft.initialize("LFG Bro", "LFG", nftOwner, 1_000, nftOwner, empty, false, address(0), 0);
         vm.startPrank(nftOwner);
         nft.setApprovedMintContracts(mintAddrs, true);
         address[] memory addresses = new address[](1);
@@ -74,6 +77,7 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         vm.stopPrank();
 
         coin = new MockERC20(address(this));
+        stacks.setCurrencyAllowed(address(coin), true);
         coin.transfer(ben, 100 ether);
         coin.transfer(chris, 100 ether);
         coin.transfer(david, 100 ether);
@@ -92,7 +96,6 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
     /// @dev test constructor setup
     function test_setUp() public view {
         assertEq(stacks.owner(), address(this));
-        assertEq(stacks.weth(), wethAddress);
         assertEq(stacks.protocolFeeReceiver(), tl);
         assertEq(stacks.protocolFee(), fee);
         assertFalse(stacks.paused());
@@ -103,20 +106,41 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
     function test_constructor(
         address initOwner,
         address initSanctionsOracle,
-        address initWethAddress,
         address initProtocolFeeReceiver,
-        uint256 initProtocolFee
+        uint256 initProtocolFee,
+        uint256 initEthSellerFeeBps,
+        uint256 initErc20SellerFeeBps
     ) public {
+        initEthSellerFeeBps = bound(initEthSellerFeeBps, 0, 500);
+        initErc20SellerFeeBps = bound(initErc20SellerFeeBps, 0, 500);
         vm.assume(initOwner != address(0));
+        vm.assume(
+            initProtocolFeeReceiver != address(0)
+                || (initProtocolFee == 0 && initEthSellerFeeBps == 0 && initErc20SellerFeeBps == 0)
+        );
+        assumeNotPrecompile(initSanctionsOracle);
+        assumeNotForgeAddress(initSanctionsOracle);
+        vm.mockCall(
+            initSanctionsOracle,
+            abi.encodeWithSelector(IChainalysisSanctionsOracle.isSanctioned.selector),
+            abi.encode(false)
+        );
 
-        stacks =
-            new TLStacks1155(initOwner, initSanctionsOracle, initWethAddress, initProtocolFeeReceiver, initProtocolFee);
+        stacks = new TLStacks1155(
+            initOwner,
+            initSanctionsOracle,
+            initProtocolFeeReceiver,
+            initProtocolFee,
+            initEthSellerFeeBps,
+            initErc20SellerFeeBps
+        );
 
         assertEq(stacks.owner(), initOwner);
         assertEq(address(stacks.oracle()), initSanctionsOracle);
-        assertEq(stacks.weth(), initWethAddress);
         assertEq(stacks.protocolFeeReceiver(), initProtocolFeeReceiver);
         assertEq(stacks.protocolFee(), initProtocolFee);
+        assertEq(stacks.ethSellerFeeBps(), initEthSellerFeeBps);
+        assertEq(stacks.erc20SellerFeeBps(), initErc20SellerFeeBps);
     }
 
     /// @dev test owner only access for owner functions
@@ -133,24 +157,31 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, sender));
         stacks.transferOwnership(sender);
         vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, sender));
-        stacks.setWethAddress(address(0));
-        vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, sender));
-        stacks.setProtocolFeeSettings(sender, 1 ether);
+        stacks.setProtocolFeeSettings(sender, 1 ether, 0, 0);
         vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, sender));
         stacks.withdrawFunds(address(0), 100);
+        vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, sender));
+        stacks.waiveSellerFee(address(nft), 1, 0);
         vm.stopPrank();
 
         // pass for owner
         vm.expectEmit(true, true, false, false);
-        emit OwnershipTransferred(address(this), address(this));
+        emit OwnershipTransferStarted(address(this), address(this));
         stacks.transferOwnership(address(this));
+        assertEq(stacks.pendingOwner(), address(this));
         vm.expectEmit(true, true, false, false);
-        emit WethUpdated(wethAddress, address(0));
-        stacks.setWethAddress(address(0));
-        assertEq(stacks.weth(), address(0));
+        emit OwnershipTransferred(address(this), address(this));
+        stacks.acceptOwnership();
+        assertEq(stacks.pendingOwner(), address(0));
         vm.expectEmit(true, true, false, false);
-        emit ProtocolFeeUpdated(address(0), 0);
-        stacks.setProtocolFeeSettings(address(0), 0);
+        emit ProtocolFeeUpdated(address(0), 0, 0, 0);
+        vm.expectRevert(InvalidProtocolFeeReceiver.selector);
+        stacks.setProtocolFeeSettings(address(0), 1, 0, 0);
+        vm.expectRevert(InvalidProtocolFeeReceiver.selector);
+        stacks.setProtocolFeeSettings(address(0), 0, 1, 0);
+        vm.expectRevert(InvalidProtocolFeeReceiver.selector);
+        stacks.setProtocolFeeSettings(address(0), 0, 0, 1);
+        stacks.setProtocolFeeSettings(address(0), 0, 0, 0);
         assertEq(stacks.protocolFeeReceiver(), address(0));
         assertEq(stacks.protocolFee(), 0);
         vm.expectEmit(false, false, false, true);
@@ -212,6 +243,8 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         stacks.updateDropPresaleMerkleRoot(address(nft), 1, bytes32(0));
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
         stacks.updateDropDecayRate(address(nft), 1, -1);
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        stacks.updateDropSupply(address(nft), 1, 5);
         vm.stopPrank();
     }
 
@@ -235,6 +268,7 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         stacks.updateDropPresaleMerkleRoot(address(nft), 1, bytes32(0));
         vm.expectRevert(NotAllowedForVelocityDrops.selector);
         stacks.updateDropDecayRate(address(nft), 1, -1);
+        stacks.updateDropSupply(address(nft), 1, 10);
         stacks.closeDrop(address(nft), 1);
         address[] memory admins = new address[](1);
         admins[0] = dropAdmin;
@@ -250,6 +284,7 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         stacks.updateDropPresaleMerkleRoot(address(nft), 1, bytes32(0));
         vm.expectRevert(NotAllowedForVelocityDrops.selector);
         stacks.updateDropDecayRate(address(nft), 1, -1);
+        stacks.updateDropSupply(address(nft), 1, 10);
         stacks.closeDrop(address(nft), 1);
         nft.renounceRole(ADMIN_ROLE);
         vm.stopPrank();
@@ -269,6 +304,8 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         vm.expectRevert(NotDropAdmin.selector);
         stacks.updateDropDecayRate(address(nft), 1, -1);
         vm.expectRevert(NotDropAdmin.selector);
+        stacks.updateDropSupply(address(nft), 1, 10);
+        vm.expectRevert(NotDropAdmin.selector);
         stacks.closeDrop(address(nft), 1);
         vm.stopPrank();
     }
@@ -286,6 +323,8 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         stacks.updateDropPresaleMerkleRoot(address(nft), 1, bytes32(0));
         vm.expectRevert(DropUpdateNotAllowed.selector);
         stacks.updateDropDecayRate(address(nft), 1, -1);
+        vm.expectRevert(DropUpdateNotAllowed.selector);
+        stacks.updateDropSupply(address(nft), 1, 5);
         vm.stopPrank();
     }
 
@@ -312,6 +351,15 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         stacks.configureDrop(address(nft), 1, drop);
         // invalid drop type (marathon)
         drop.decayRate = 1;
+        vm.expectRevert(InvalidDropType.selector);
+        stacks.configureDrop(address(nft), 1, drop);
+        // not configured drop type, which would skip the live drop check and round increment
+        drop.decayRate = 0;
+        drop.dropType = DropType.NOT_CONFIGURED;
+        vm.expectRevert(InvalidDropType.selector);
+        stacks.configureDrop(address(nft), 1, drop);
+        // selectable drops are only supported for ERC-721
+        drop.dropType = DropType.SELECTABLE;
         vm.expectRevert(InvalidDropType.selector);
         stacks.configureDrop(address(nft), 1, drop);
         // not allowed for velocity mint (velocity)
@@ -350,6 +398,11 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         uint256 publicDuration,
         uint256 publicCost
     ) public {
+        supply = bound(supply, 0, type(uint64).max); // stored packed (see PackedDrop / PackedListing)
+        presaleCost = bound(presaleCost, 0, type(uint128).max); // stored packed (see PackedDrop / PackedListing)
+        publicCost = bound(publicCost, 0, type(uint128).max); // stored packed (see PackedDrop / PackedListing)
+        presaleDuration = bound(presaleDuration, 0, type(uint64).max - block.timestamp);
+        publicDuration = bound(publicDuration, 0, type(uint64).max - block.timestamp - presaleDuration);
         address currencyAddress = useEth ? address(0) : address(coin);
         Drop memory drop = Drop(
             DropType.REGULAR,
@@ -398,6 +451,11 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         uint256 publicCost,
         int256 decayRate
     ) public {
+        supply = bound(supply, 0, type(uint64).max); // stored packed (see PackedDrop / PackedListing)
+        publicCost = bound(publicCost, 0, type(uint128).max); // stored packed (see PackedDrop / PackedListing)
+        vm.assume(decayRate != type(int256).min); // rejected explicitly by edge regressions
+
+        publicDuration = bound(publicDuration, 0, type(uint64).max - block.timestamp);
         address currencyAddress = useEth ? address(0) : address(coin);
         Drop memory drop = Drop(
             DropType.VELOCITY,
@@ -447,7 +505,7 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         // invalid payout receiver
         vm.expectRevert(InvalidPayoutReceiver.selector);
         stacks.updateDropPayoutReceiver(address(nft), 1, address(0));
-        if (payoutReceiver == address(0)) {
+        if (payoutReceiver == address(0) || payoutReceiver == address(stacks)) {
             vm.expectRevert(InvalidPayoutReceiver.selector);
             stacks.updateDropPayoutReceiver(address(nft), 1, payoutReceiver);
         } else {
@@ -493,14 +551,26 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
 
     /// @dev test updating drop prices
     function test_updateDropPrices(address currencyAddress, uint256 presaleCost, uint256 publicCost) public {
+        presaleCost = bound(presaleCost, 0, type(uint128).max); // stored packed (see PackedDrop / PackedListing)
+        publicCost = bound(publicCost, 0, type(uint128).max); // stored packed (see PackedDrop / PackedListing)
+        vm.assume(currencyAddress != address(0) && currencyAddress != address(coin));
         Drop memory drop = Drop(
             DropType.REGULAR, nftOwner, 10, 10, 1, address(0), block.timestamp, 0, 0, bytes32(0), 1000, 1 ether, 0
         );
         vm.startPrank(nftOwner);
         stacks.configureDrop(address(nft), 1, drop);
+
+        // currency must be allowlisted
+        vm.expectRevert(CurrencyAllowlist.CurrencyNotAllowed.selector);
+        stacks.updateDropPrices(address(nft), 1, currencyAddress, presaleCost, publicCost);
+        vm.stopPrank();
+        stacks.setCurrencyAllowed(currencyAddress, true);
+
+        // any price and allowlisted currency can be set
         drop.currencyAddress = currencyAddress;
         drop.presaleCost = presaleCost;
         drop.publicCost = publicCost;
+        vm.startPrank(nftOwner);
         vm.expectEmit(true, true, true, true);
         emit DropUpdated(address(nft), 1, drop);
         stacks.updateDropPrices(address(nft), 1, currencyAddress, presaleCost, publicCost);
@@ -520,9 +590,9 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
 
     /// @dev test updating regular drop durations
     function test_updateDropDurationRegular(uint256 startTime, uint256 presaleDuration, uint256 publicDuration) public {
-        if (startTime > type(uint64).max) startTime = startTime % type(uint64).max;
-        if (presaleDuration > type(uint64).max) presaleDuration = presaleDuration % type(uint64).max;
-        if (publicDuration > type(uint64).max) publicDuration = publicDuration % type(uint64).max;
+        startTime = bound(startTime, 0, type(uint64).max);
+        presaleDuration = bound(presaleDuration, 0, type(uint64).max - startTime);
+        publicDuration = bound(publicDuration, 0, type(uint64).max - startTime - presaleDuration);
 
         Drop memory drop = Drop(
             DropType.REGULAR, nftOwner, 10, 10, 1, address(0), block.timestamp, 0, 0, bytes32(0), 1000, 1 ether, 0
@@ -560,9 +630,9 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
     function test_updateDropDurationVelocity(uint256 startTime, uint256 presaleDuration, uint256 publicDuration)
         public
     {
-        if (startTime > type(uint64).max) startTime = startTime % type(uint64).max;
-        if (presaleDuration > type(uint64).max) presaleDuration = presaleDuration % type(uint64).max;
-        if (publicDuration > type(uint64).max) publicDuration = publicDuration % type(uint64).max;
+        startTime = bound(startTime, 0, type(uint64).max);
+        presaleDuration = bound(presaleDuration, 0, type(uint64).max - startTime);
+        publicDuration = bound(publicDuration, 0, type(uint64).max - startTime - presaleDuration);
 
         Drop memory drop = Drop(
             DropType.VELOCITY, nftOwner, 10, 10, 1, address(0), block.timestamp, 0, 0, bytes32(0), 1000, 1 ether, -1
@@ -658,6 +728,8 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
 
     /// @dev test updating drop decay rate
     function test_updateDropDecayRate(int256 decayRate) public {
+        vm.assume(decayRate != type(int256).min); // rejected explicitly by edge regressions
+
         Drop memory drop = Drop(
             DropType.VELOCITY, nftOwner, 10, 10, 1, address(0), block.timestamp, 0, 0, bytes32(0), 1000, 1 ether, -1
         );
@@ -831,33 +903,41 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
 
         // mint zero tokens
         bytes32[] memory proof = m.getProof(data, 0);
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(MintZeroTokens.selector);
         vm.prank(ben);
-        stacks.purchase{value: fee + 0.1 ether}(address(nft), 1, ben, 0, 1, proof);
+        stacks.purchase{value: fee + 0.1 ether}(address(nft), 1, ben, 0, 1, proof, address(0), type(uint256).max, rid);
 
         // not on allowlist
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(NotOnAllowlist.selector);
         vm.prank(minter);
-        stacks.purchase{value: fee + 0.1 ether}(address(nft), 1, minter, 1, 1, emptyProof);
+        stacks.purchase{value: fee + 0.1 ether}(
+            address(nft), 1, minter, 1, 1, emptyProof, address(0), type(uint256).max, rid
+        );
 
         // reached mint allowance
+        rid = stacks.getDropRound(address(nft), 1);
         vm.prank(ben);
-        stacks.purchase{value: fee + 0.1 ether}(address(nft), 1, ben, 1, 1, proof);
+        stacks.purchase{value: fee + 0.1 ether}(address(nft), 1, ben, 1, 1, proof, address(0), type(uint256).max, rid);
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(CannotMintMoreThanAllowed.selector);
         vm.prank(ben);
-        stacks.purchase{value: fee + 0.1 ether}(address(nft), 1, ben, 1, 1, proof);
+        stacks.purchase{value: fee + 0.1 ether}(address(nft), 1, ben, 1, 1, proof, address(0), type(uint256).max, rid);
 
         // insufficent funds
         proof = m.getProof(data, 1);
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(IncorrectFunds.selector);
         vm.prank(chris);
-        stacks.purchase{value: 0.1 ether}(address(nft), 1, chris, 1, 3, proof);
+        stacks.purchase{value: 0.1 ether}(address(nft), 1, chris, 1, 3, proof, address(0), type(uint256).max, rid);
 
         // too many funds
         proof = m.getProof(data, 1);
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(IncorrectFunds.selector);
         vm.prank(chris);
-        stacks.purchase{value: 1 ether}(address(nft), 1, chris, 1, 3, proof);
+        stacks.purchase{value: 1 ether}(address(nft), 1, chris, 1, 3, proof, address(0), type(uint256).max, rid);
     }
 
     /// @dev test purchase with erc20 errors
@@ -880,51 +960,59 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
 
         // mint zero tokens
         bytes32[] memory proof = m.getProof(data, 0);
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(MintZeroTokens.selector);
         vm.prank(ben);
-        stacks.purchase{value: fee}(address(nft), 1, ben, 0, 1, proof);
+        stacks.purchase(address(nft), 1, ben, 0, 1, proof, address(coin), type(uint256).max, rid);
 
         // not on allowlist
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(NotOnAllowlist.selector);
         vm.prank(minter);
-        stacks.purchase{value: fee}(address(nft), 1, minter, 1, 1, emptyProof);
+        stacks.purchase(address(nft), 1, minter, 1, 1, emptyProof, address(coin), type(uint256).max, rid);
 
         // reached mint allowance
         vm.prank(ben);
         coin.approve(address(stacks), 1 ether);
+        rid = stacks.getDropRound(address(nft), 1);
         vm.prank(ben);
-        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 1, proof);
+        stacks.purchase(address(nft), 1, ben, 1, 1, proof, address(coin), type(uint256).max, rid);
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(CannotMintMoreThanAllowed.selector);
         vm.prank(ben);
-        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 1, proof);
+        stacks.purchase(address(nft), 1, ben, 1, 1, proof, address(coin), type(uint256).max, rid);
 
-        // insufficent fee
+        // protocol fee isn't charged in eth on erc20 drops
         proof = m.getProof(data, 1);
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(IncorrectFunds.selector);
         vm.prank(chris);
-        stacks.purchase(address(nft), 1, chris, 1, 3, proof);
+        stacks.purchase{value: fee}(address(nft), 1, chris, 1, 3, proof, address(coin), type(uint256).max, rid);
 
         // too much fee
         proof = m.getProof(data, 1);
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(IncorrectFunds.selector);
         vm.prank(chris);
-        stacks.purchase{value: 1 ether}(address(nft), 1, chris, 1, 3, proof);
+        stacks.purchase{value: 1 ether}(address(nft), 1, chris, 1, 3, proof, address(coin), type(uint256).max, rid);
 
         // not enough erc20 allowance given
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(
             abi.encodeWithSelector(IERC20Errors.ERC20InsufficientAllowance.selector, address(stacks), 0, 0.1 ether)
         );
         vm.prank(chris);
-        stacks.purchase{value: fee}(address(nft), 1, chris, 1, 3, proof);
+        stacks.purchase(address(nft), 1, chris, 1, 3, proof, address(coin), type(uint256).max, rid);
 
         // not enough erc20 balance
         vm.prank(chris);
         coin.transfer(ben, 100 ether);
         vm.prank(chris);
         coin.approve(address(stacks), 1 ether);
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(abi.encodeWithSelector(IERC20Errors.ERC20InsufficientBalance.selector, chris, 0, 0.1 ether));
         vm.prank(chris);
-        stacks.purchase{value: fee}(address(nft), 1, chris, 1, 3, proof);
+        stacks.purchase(address(nft), 1, chris, 1, 3, proof, address(coin), type(uint256).max, rid);
     }
 
     /// @dev test purchase for another address eth
@@ -944,16 +1032,22 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         uint256 prevNftOwnerBalance = nftOwner.balance;
         uint256 prevTLBalance = tl.balance;
 
+        rid = stacks.getDropRound(address(nft), 1);
         vm.prank(sender);
-        stacks.purchase{value: 1 ether + fee}(address(nft), 1, recipient, 1, 0, emptyProof);
+        stacks.purchase{value: 1 ether + fee}(
+            address(nft), 1, recipient, 1, 0, emptyProof, address(0), type(uint256).max, rid
+        );
         assert(prevSenderBalance - sender.balance == 1 ether + fee);
         assert(nftOwner.balance - prevNftOwnerBalance == 1 ether);
         assert(tl.balance - prevTLBalance == fee);
         assert(nft.balanceOf(recipient, 1) == 1);
 
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(CannotMintMoreThanAllowed.selector);
         vm.prank(sender);
-        stacks.purchase{value: 1 ether + fee}(address(nft), 1, recipient, 1, 0, emptyProof);
+        stacks.purchase{value: 1 ether + fee}(
+            address(nft), 1, recipient, 1, 0, emptyProof, address(0), type(uint256).max, rid
+        );
     }
 
     /// @dev test purchase for another address erc20
@@ -978,17 +1072,19 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         uint256 prevNftOwnerBalance = coin.balanceOf(nftOwner);
         uint256 prevTLBalance = tl.balance;
 
+        rid = stacks.getDropRound(address(nft), 1);
         vm.prank(sender);
-        stacks.purchase{value: fee}(address(nft), 1, recipient, 1, 0, emptyProof);
-        assert(prevSenderBalance - sender.balance == fee);
+        stacks.purchase(address(nft), 1, recipient, 1, 0, emptyProof, address(coin), type(uint256).max, rid);
+        assert(prevSenderBalance == sender.balance);
         assert(prevSenderCoinBalance - coin.balanceOf(sender) == 1 ether);
         assert(coin.balanceOf(nftOwner) - prevNftOwnerBalance == 1 ether);
-        assert(tl.balance - prevTLBalance == fee);
+        assert(tl.balance == prevTLBalance);
         assert(nft.balanceOf(recipient, 1) == 1);
 
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(CannotMintMoreThanAllowed.selector);
         vm.prank(sender);
-        stacks.purchase{value: fee}(address(nft), 1, recipient, 1, 0, emptyProof);
+        stacks.purchase(address(nft), 1, recipient, 1, 0, emptyProof, address(coin), type(uint256).max, rid);
     }
 
     /// @dev test numberCanMint
@@ -1000,23 +1096,70 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         stacks.configureDrop(address(nft), 1, drop);
 
         // test mint one and then get limited to 1 more only
+        rid = stacks.getDropRound(address(nft), 1);
         vm.prank(ben);
-        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 0, emptyProof);
+        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 0, emptyProof, address(0), type(uint256).max, rid);
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(CannotMintMoreThanAllowed.selector);
         vm.prank(ben);
-        stacks.purchase{value: 2 * fee}(address(nft), 1, ben, 2, 0, emptyProof);
+        stacks.purchase{value: 2 * fee}(address(nft), 1, ben, 2, 0, emptyProof, address(0), type(uint256).max, rid);
+        rid = stacks.getDropRound(address(nft), 1);
         vm.prank(ben);
-        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 0, emptyProof);
+        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 0, emptyProof, address(0), type(uint256).max, rid);
         assert(nft.balanceOf(ben, 1) == 2);
 
         // test mint two and get limited to remaining supply of 1
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectRevert(CannotMintMoreThanAllowed.selector);
         vm.prank(chris);
-        stacks.purchase{value: 2 * fee}(address(nft), 1, chris, 2, 0, emptyProof);
+        stacks.purchase{value: 2 * fee}(address(nft), 1, chris, 2, 0, emptyProof, address(0), type(uint256).max, rid);
+        rid = stacks.getDropRound(address(nft), 1);
         vm.prank(chris);
-        stacks.purchase{value: fee}(address(nft), 1, chris, 1, 0, emptyProof);
+        stacks.purchase{value: fee}(address(nft), 1, chris, 1, 0, emptyProof, address(0), type(uint256).max, rid);
         assert(nft.balanceOf(chris, 1) == 1);
         assert(stacks.getDropPhase(address(nft), 1) == DropPhase.ENDED);
+    }
+
+    /// @dev presale mints are capped by the merkle leaf and public mints by the allowance, tracked separately
+    function test_presaleAndPublicAllowancesSeparate() public {
+        Merkle m = new Merkle();
+        bytes32[] memory data = new bytes32[](2);
+        data[0] = keccak256(bytes.concat(keccak256(abi.encode(keccak256(abi.encode(ben)), uint256(3)))));
+        data[1] = keccak256(bytes.concat(keccak256(abi.encode(keccak256(abi.encode(chris)), uint256(1)))));
+        bytes32[] memory proof = m.getProof(data, 0);
+
+        Drop memory drop = Drop(
+            DropType.REGULAR, receiver, 20, 20, 2, address(0), block.timestamp, 1000, 0, m.getRoot(data), 1000, 0, 0
+        );
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 1, drop);
+        rid = stacks.getDropRound(address(nft), 1);
+
+        // ben mints his full presale leaf, which is more than the public allowance
+        vm.startPrank(ben);
+        stacks.purchase{value: 3 * fee}(address(nft), 1, ben, 3, 3, proof, address(0), type(uint256).max, rid);
+        vm.expectRevert(CannotMintMoreThanAllowed.selector);
+        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 3, proof, address(0), type(uint256).max, rid);
+        (uint256 presaleMinted, uint256 publicMinted) = stacks.getNumberMinted(address(nft), 1, ben);
+        assertEq(presaleMinted, 3);
+        assertEq(publicMinted, 0);
+
+        // presale mints don't use up the public allowance
+        vm.warp(drop.startTime + drop.presaleDuration);
+        stacks.purchase{value: 2 * fee}(address(nft), 1, ben, 2, 0, emptyProof, address(0), type(uint256).max, rid);
+        vm.expectRevert(CannotMintMoreThanAllowed.selector);
+        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 0, emptyProof, address(0), type(uint256).max, rid);
+        vm.stopPrank();
+        (presaleMinted, publicMinted) = stacks.getNumberMinted(address(nft), 1, ben);
+        assertEq(presaleMinted, 3);
+        assertEq(publicMinted, 2);
+
+        // wallets that skipped the presale get the same public allowance
+        vm.prank(david);
+        stacks.purchase{value: 2 * fee}(address(nft), 1, david, 2, 0, emptyProof, address(0), type(uint256).max, rid);
+        (presaleMinted, publicMinted) = stacks.getNumberMinted(address(nft), 1, david);
+        assertEq(presaleMinted, 0);
+        assertEq(publicMinted, 2);
     }
 
     /// @dev test number minted & reset
@@ -1049,14 +1192,21 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         stacks.configureDrop(address(nft), 1, drop);
 
         // mint
+        rid = stacks.getDropRound(address(nft), 1);
         vm.prank(ben);
-        stacks.purchase{value: numberToMint * fee}(address(nft), 1, ben, numberToMint, 0, emptyProof);
-        assert(stacks.getNumberMinted(address(nft), 1, ben) == numberToMint);
+        stacks.purchase{value: numberToMint * fee}(
+            address(nft), 1, ben, numberToMint, 0, emptyProof, address(0), type(uint256).max, rid
+        );
+        (uint256 presaleMinted, uint256 publicMinted) = stacks.getNumberMinted(address(nft), 1, ben);
+        assertEq(presaleMinted, 0);
+        assertEq(publicMinted, numberToMint);
 
         // close drop and reset
         vm.prank(nftOwner);
         stacks.closeDrop(address(nft), 1);
-        assert(stacks.getNumberMinted(address(nft), 1, ben) == 0);
+        (presaleMinted, publicMinted) = stacks.getNumberMinted(address(nft), 1, ben);
+        assertEq(presaleMinted, 0);
+        assertEq(publicMinted, 0);
     }
 
     function _purchaseEth(
@@ -1078,10 +1228,11 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
             return;
         }
 
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectEmit(true, true, true, true);
         emit Purchase(address(nft), 1, sender, address(0), numberToMint, cost, decayRate, isPresale);
         stacks.purchase{value: numberToMint * (cost + fee)}(
-            address(nft), 1, sender, numberToMint, presaleNumberCanMint, proof
+            address(nft), 1, sender, numberToMint, presaleNumberCanMint, proof, address(0), type(uint256).max, rid
         );
 
         Drop memory drop = stacks.getDrop(address(nft), 1);
@@ -1163,9 +1314,12 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         // test drop not started
         if (startDelay > 0) {
             // expect revert when trying to mint
+            rid = stacks.getDropRound(address(nft), 1);
             vm.expectRevert(YouShallNotMint.selector);
             vm.prank(ben);
-            stacks.purchase{value: presaleCost + fee}(address(nft), 1, ben, 1, 1, proof);
+            stacks.purchase{value: presaleCost + fee}(
+                address(nft), 1, ben, 1, 1, proof, address(0), type(uint256).max, rid
+            );
 
             // warp to start time
             vm.warp(drop.startTime);
@@ -1263,9 +1417,12 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         // test drop not started
         if (startDelay > 0) {
             // expect revert when trying to mint
+            rid = stacks.getDropRound(address(nft), 1);
             vm.expectRevert(YouShallNotMint.selector);
             vm.prank(ben);
-            stacks.purchase{value: publicCost + fee}(address(nft), 1, ben, 1, 0, emptyProof);
+            stacks.purchase{value: publicCost + fee}(
+                address(nft), 1, ben, 1, 0, emptyProof, address(0), type(uint256).max, rid
+            );
 
             // warp to start time
             vm.warp(drop.startTime);
@@ -1320,15 +1477,18 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
             return;
         }
 
+        rid = stacks.getDropRound(address(nft), 1);
         vm.expectEmit(true, true, true, true);
         emit Purchase(address(nft), 1, sender, address(coin), numberToMint, cost, decayRate, isPresale);
-        stacks.purchase{value: numberToMint * fee}(address(nft), 1, sender, numberToMint, presaleNumberCanMint, proof);
+        stacks.purchase(
+            address(nft), 1, sender, numberToMint, presaleNumberCanMint, proof, address(coin), type(uint256).max, rid
+        );
 
         Drop memory drop = stacks.getDrop(address(nft), 1);
         assertEq(prevBalances.senderCoinBalance - coin.balanceOf(sender), numberToMint * cost);
-        assertEq(prevBalances.senderEthBalance - sender.balance, numberToMint * fee);
+        assertEq(prevBalances.senderEthBalance, sender.balance);
         assertEq(coin.balanceOf(receiver) - prevBalances.receiverCoinBalance, numberToMint * cost);
-        assertEq(tl.balance - prevBalances.tlEthBalance, numberToMint * fee);
+        assertEq(tl.balance, prevBalances.tlEthBalance);
         assertEq(nft.balanceOf(sender, 1) - prevBalances.nftBalance, numberToMint);
         assertEq(prevDrop.supply - drop.supply, numberToMint);
         assertEq(prevDrop.initialSupply, drop.initialSupply);
@@ -1416,9 +1576,10 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         // test drop not started
         if (startDelay > 0) {
             // expect revert when trying to mint
+            rid = stacks.getDropRound(address(nft), 1);
             vm.expectRevert(YouShallNotMint.selector);
             vm.prank(ben);
-            stacks.purchase{value: presaleCost + fee}(address(nft), 1, ben, 1, 1, proof);
+            stacks.purchase(address(nft), 1, ben, 1, 1, proof, address(coin), type(uint256).max, rid);
 
             // warp to start time
             vm.warp(drop.startTime);
@@ -1531,9 +1692,10 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         // test drop not started
         if (startDelay > 0) {
             // expect revert when trying to mint
+            rid = stacks.getDropRound(address(nft), 1);
             vm.expectRevert(YouShallNotMint.selector);
             vm.prank(ben);
-            stacks.purchase{value: publicCost + fee}(address(nft), 1, ben, 1, 0, emptyProof);
+            stacks.purchase(address(nft), 1, ben, 1, 0, emptyProof, address(coin), type(uint256).max, rid);
 
             // warp to start time
             vm.warp(drop.startTime);
@@ -1576,8 +1738,9 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         stacks.configureDrop(address(nft), 2, dropTwo);
 
         // mint from drop one and assure it doesn't affect drop two
+        rid = stacks.getDropRound(address(nft), 1);
         vm.prank(ben);
-        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 0, emptyProof);
+        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 0, emptyProof, address(0), type(uint256).max, rid);
         uint256[] memory tokenIds = new uint256[](2);
         tokenIds[0] = 1;
         tokenIds[1] = 2;
@@ -1588,12 +1751,39 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         assertEq(dropTwo.supply, 10);
 
         // mint from drop two and assure it doesn't affect drop one
+        rid = stacks.getDropRound(address(nft), 2);
         vm.prank(ben);
-        stacks.purchase{value: fee}(address(nft), 2, ben, 1, 0, emptyProof);
+        stacks.purchase{value: fee}(address(nft), 2, ben, 1, 0, emptyProof, address(0), type(uint256).max, rid);
         dropOne = stacks.getDrop(address(nft), 1);
         dropTwo = stacks.getDrop(address(nft), 2);
         assertEq(dropOne.supply, 9);
         assertEq(dropTwo.supply, 9);
+    }
+
+    function test_setProtocolFeeSettings_sanctionedReceiver() public {
+        address oracle = makeAddr("oracle");
+        stacks.setSanctionsOracle(oracle);
+        vm.mockCall(
+            oracle, abi.encodeWithSelector(IChainalysisSanctionsOracle.isSanctioned.selector), abi.encode(false)
+        );
+        vm.mockCall(
+            oracle, abi.encodeWithSelector(IChainalysisSanctionsOracle.isSanctioned.selector, ben), abi.encode(true)
+        );
+
+        // sanctioned receiver is rejected, even with a zero fee
+        vm.expectRevert(InvalidProtocolFeeReceiver.selector);
+        stacks.setProtocolFeeSettings(ben, 1 ether, 0, 0);
+        vm.expectRevert(InvalidProtocolFeeReceiver.selector);
+        stacks.setProtocolFeeSettings(ben, 0, 0, 0);
+
+        // and at deployment
+        vm.expectRevert(InvalidProtocolFeeReceiver.selector);
+        new TLStacks1155(address(this), oracle, ben, 1 ether, 0, 0);
+
+        // unsanctioned receiver is fine
+        stacks.setProtocolFeeSettings(chris, 1 ether, 0, 0);
+        assertEq(stacks.protocolFeeReceiver(), chris);
+        vm.clearMockedCalls();
     }
 
     function test_sanctions() public {
@@ -1624,17 +1814,537 @@ contract TLStacks1155Test is Test, ITLStacks1155Events, DropErrors {
         stacks.updateDropPayoutReceiver(address(nft), 1, ben);
 
         // can't buy msg.sender
+        rid = stacks.getDropRound(address(nft), 1);
         vm.prank(ben);
         vm.expectRevert(SanctionsCompliance.SanctionedAddress.selector);
-        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 0, emptyProof);
+        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 0, emptyProof, address(0), type(uint256).max, rid);
 
-        // can't buy recipient
+        // can't buy recipient (only the recipient is sanctioned, so the sender check passes)
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.clearMockedCalls();
+        vm.mockCall(
+            oracle, abi.encodeWithSelector(IChainalysisSanctionsOracle.isSanctioned.selector), abi.encode(false)
+        );
         vm.mockCall(
             oracle, abi.encodeWithSelector(IChainalysisSanctionsOracle.isSanctioned.selector, ben), abi.encode(true)
         );
         vm.expectRevert(SanctionsCompliance.SanctionedAddress.selector);
-        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 0, emptyProof);
+        stacks.purchase{value: fee}(address(nft), 1, ben, 1, 0, emptyProof, address(0), type(uint256).max, rid);
+
+        // sanctioned payout receiver can't be set
+        vm.clearMockedCalls();
+        vm.mockCall(
+            oracle, abi.encodeWithSelector(IChainalysisSanctionsOracle.isSanctioned.selector), abi.encode(false)
+        );
+        vm.mockCall(
+            oracle, abi.encodeWithSelector(IChainalysisSanctionsOracle.isSanctioned.selector, ben), abi.encode(true)
+        );
+        vm.startPrank(nftOwner);
+        vm.expectRevert(InvalidPayoutReceiver.selector);
+        stacks.updateDropPayoutReceiver(address(nft), 1, ben);
+        drop.payoutReceiver = ben;
+        vm.expectRevert(InvalidPayoutReceiver.selector);
+        stacks.configureDrop(address(nft), 1, drop);
+        vm.stopPrank();
+
+        // sanctioned drop admin can't update the drop, but can still close it
+        vm.clearMockedCalls();
+        vm.mockCall(
+            oracle, abi.encodeWithSelector(IChainalysisSanctionsOracle.isSanctioned.selector), abi.encode(false)
+        );
+        vm.mockCall(
+            oracle,
+            abi.encodeWithSelector(IChainalysisSanctionsOracle.isSanctioned.selector, nftOwner),
+            abi.encode(true)
+        );
+        vm.startPrank(nftOwner);
+        vm.expectRevert(SanctionsCompliance.SanctionedAddress.selector);
+        stacks.updateDropPayoutReceiver(address(nft), 1, ben);
+        vm.expectRevert(SanctionsCompliance.SanctionedAddress.selector);
+        stacks.updateDropAllowance(address(nft), 1, 5);
+        vm.expectRevert(SanctionsCompliance.SanctionedAddress.selector);
+        stacks.updateDropPrices(address(nft), 1, address(0), 0, 1);
+        vm.expectRevert(SanctionsCompliance.SanctionedAddress.selector);
+        stacks.updateDropDuration(address(nft), 1, block.timestamp, 0, 2000);
+        vm.expectRevert(SanctionsCompliance.SanctionedAddress.selector);
+        stacks.updateDropPresaleMerkleRoot(address(nft), 1, bytes32(uint256(1)));
+        vm.expectRevert(SanctionsCompliance.SanctionedAddress.selector);
+        stacks.updateDropDecayRate(address(nft), 1, 1);
+        vm.expectRevert(SanctionsCompliance.SanctionedAddress.selector);
+        stacks.updateDropSupply(address(nft), 1, 5);
+        stacks.closeDrop(address(nft), 1);
+        vm.stopPrank();
 
         vm.clearMockedCalls();
+    }
+
+    /////////////////////////////////////////////////////////////////////
+    // SECURITY HARDENING
+    /////////////////////////////////////////////////////////////////////
+
+    /// @dev test that buyers are protected from drop changes made between signing and execution
+    function test_purchase_frontRunProtection() public {
+        Drop memory drop = Drop(
+            DropType.REGULAR, nftOwner, 10, 10, 1, address(coin), block.timestamp, 0, 0, bytes32(0), 1000, 1 ether, 0
+        );
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 1, drop);
+
+        // buyer has a large outstanding approval
+        vm.prank(chris);
+        coin.approve(address(stacks), type(uint256).max);
+        vm.deal(chris, 1 ether);
+        uint256 prevChrisBalance = coin.balanceOf(chris);
+
+        // admin raises the price in place
+        vm.prank(nftOwner);
+        stacks.updateDropPrices(address(nft), 1, address(coin), 0, 100 ether);
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.prank(chris);
+        vm.expectRevert(PriceTooHigh.selector);
+        stacks.purchase(address(nft), 1, chris, 1, 0, emptyProof, address(coin), 1 ether, rid);
+
+        // admin switches the currency in place
+        vm.prank(nftOwner);
+        stacks.updateDropPrices(address(nft), 1, address(0), 0, 1 ether);
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.prank(chris);
+        vm.expectRevert(CurrencyMismatch.selector);
+        stacks.purchase(address(nft), 1, chris, 1, 0, emptyProof, address(coin), 1 ether, rid);
+
+        // admin closes and reconfigures the drop at a higher price
+        drop.publicCost = 100 ether;
+        vm.startPrank(nftOwner);
+        stacks.closeDrop(address(nft), 1);
+        stacks.configureDrop(address(nft), 1, drop);
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.stopPrank();
+        vm.prank(chris);
+        vm.expectRevert(PriceTooHigh.selector);
+        stacks.purchase(address(nft), 1, chris, 1, 0, emptyProof, address(coin), 1 ether, rid);
+
+        assertEq(coin.balanceOf(chris), prevChrisBalance);
+
+        // admin closes and reconfigures the drop at the same price while a purchase is pending
+        uint256 oldRound = stacks.getDropRound(address(nft), 1);
+        drop.publicCost = 1 ether;
+        vm.startPrank(nftOwner);
+        stacks.closeDrop(address(nft), 1);
+        stacks.configureDrop(address(nft), 1, drop);
+        vm.stopPrank();
+        vm.prank(chris);
+        vm.expectRevert(DropRoundChanged.selector);
+        stacks.purchase(address(nft), 1, chris, 1, 0, emptyProof, address(coin), 1 ether, oldRound);
+        assertEq(coin.balanceOf(chris), prevChrisBalance);
+
+        // purchase against the current round succeeds
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.prank(chris);
+        stacks.purchase(address(nft), 1, chris, 1, 0, emptyProof, address(coin), 1 ether, rid);
+        assertEq(coin.balanceOf(chris), prevChrisBalance - 1 ether);
+    }
+
+    /// @dev test that shortening the presale can't force a pending presale mint to pay the public price
+    function test_purchase_presaleShortenedFrontRun() public {
+        Drop memory drop = Drop(
+            DropType.REGULAR,
+            nftOwner,
+            10,
+            10,
+            1,
+            address(0),
+            block.timestamp,
+            1000,
+            0.1 ether,
+            bytes32(0),
+            1000,
+            1 ether,
+            0
+        );
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 1, drop);
+
+        // admin ends the presale early, moving the drop into the more expensive public phase
+        vm.prank(nftOwner);
+        stacks.updateDropDuration(address(nft), 1, block.timestamp, 0, 1000);
+
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.deal(chris, 2 ether);
+        vm.prank(chris);
+        vm.expectRevert(PriceTooHigh.selector);
+        stacks.purchase{value: 1 ether + fee}(address(nft), 1, chris, 1, 0, emptyProof, address(0), 0.1 ether, rid);
+    }
+
+    /// @dev test that eth payouts revert instead of falling back to weth
+    function test_purchase_revertingEthReceiver() public {
+        address reverting = address(new RevertingReceiver());
+        Drop memory drop = Drop(
+            DropType.REGULAR, nftOwner, 10, 10, 1, address(0), block.timestamp, 0, 0, bytes32(0), 1000, 1 ether, 0
+        );
+        drop.payoutReceiver = reverting;
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 1, drop);
+
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.deal(chris, 2 ether);
+        vm.prank(chris);
+        vm.expectRevert(TransferHelper.ETHTransferFailed.selector);
+        stacks.purchase{value: 1 ether + fee}(address(nft), 1, chris, 1, 0, emptyProof, address(0), 1 ether, rid);
+
+        // reverting protocol fee receiver
+        vm.prank(nftOwner);
+        stacks.updateDropPayoutReceiver(address(nft), 1, nftOwner);
+        stacks.setProtocolFeeSettings(reverting, fee, 0, 0);
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.prank(chris);
+        vm.expectRevert(TransferHelper.ETHTransferFailed.selector);
+        stacks.purchase{value: 1 ether + fee}(address(nft), 1, chris, 1, 0, emptyProof, address(0), 1 ether, rid);
+    }
+
+    /// @dev test the currency allowlist
+    function test_currencyAllowlist() public {
+        MockERC20 other = new MockERC20(address(this));
+        Drop memory drop = Drop(
+            DropType.REGULAR, nftOwner, 10, 10, 1, address(other), block.timestamp, 0, 0, bytes32(0), 1000, 1 ether, 0
+        );
+
+        // owner only
+        vm.prank(chris);
+        vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, chris));
+        stacks.setCurrencyAllowed(address(other), true);
+
+        // non-allowlisted currency can't be configured
+        vm.prank(nftOwner);
+        vm.expectRevert(CurrencyAllowlist.CurrencyNotAllowed.selector);
+        stacks.configureDrop(address(nft), 1, drop);
+
+        // allowlisting enables the drop
+        vm.expectEmit(true, true, true, true);
+        emit CurrencyAllowlist.CurrencyAllowlistUpdated(address(other), true);
+        stacks.setCurrencyAllowed(address(other), true);
+        assertTrue(stacks.allowedCurrencies(address(other)));
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 1, drop);
+
+        // removing a currency doesn't affect live drops
+        stacks.setCurrencyAllowed(address(other), false);
+        other.transfer(chris, 10 ether);
+        vm.deal(chris, 1 ether);
+        vm.startPrank(chris);
+        other.approve(address(stacks), 1 ether);
+        rid = stacks.getDropRound(address(nft), 1);
+        stacks.purchase(address(nft), 1, chris, 1, 0, emptyProof, address(other), 1 ether, rid);
+        vm.stopPrank();
+        assertEq(other.balanceOf(nftOwner), 1 ether);
+
+        // eth is always allowed, even if explicitly removed
+        stacks.setCurrencyAllowed(address(0), false);
+        drop.currencyAddress = address(0);
+        vm.startPrank(nftOwner);
+        stacks.closeDrop(address(nft), 1);
+        stacks.configureDrop(address(nft), 1, drop);
+        vm.stopPrank();
+    }
+
+    /// @dev test that purchases revert if the payout receiver was sanctioned after the drop was configured
+    function test_purchase_sanctionedPayoutReceiver() public {
+        Drop memory drop = Drop(
+            DropType.REGULAR, nftOwner, 10, 10, 1, address(0), block.timestamp, 0, 0, bytes32(0), 1000, 1 ether, 0
+        );
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 1, drop);
+
+        address oracle = makeAddr("oracle");
+        stacks.setSanctionsOracle(oracle);
+        vm.mockCall(
+            oracle, abi.encodeWithSelector(IChainalysisSanctionsOracle.isSanctioned.selector), abi.encode(false)
+        );
+        vm.mockCall(
+            oracle,
+            abi.encodeWithSelector(IChainalysisSanctionsOracle.isSanctioned.selector, nftOwner),
+            abi.encode(true)
+        );
+
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.deal(chris, 2 ether);
+        vm.prank(chris);
+        vm.expectRevert(SanctionsCompliance.SanctionedAddress.selector);
+        stacks.purchase{value: 1 ether + fee}(address(nft), 1, chris, 1, 0, emptyProof, address(0), 1 ether, rid);
+        vm.clearMockedCalls();
+    }
+
+    /////////////////////////////////////////////////////////////////////
+    // SELLER FEES
+    /////////////////////////////////////////////////////////////////////
+
+    /// @dev test setting the seller fees
+    function test_setProtocolFeeSettings_sellerFees(uint256 ethBps, uint256 erc20Bps) public {
+        ethBps = bound(ethBps, 0, stacks.MAX_SELLER_FEE_BPS());
+        erc20Bps = bound(erc20Bps, 0, stacks.MAX_SELLER_FEE_BPS());
+
+        vm.expectEmit(true, true, true, true);
+        emit ProtocolFeeUpdated(chris, fee, ethBps, erc20Bps);
+        stacks.setProtocolFeeSettings(chris, fee, ethBps, erc20Bps);
+        assertEq(stacks.protocolFeeReceiver(), chris);
+        assertEq(stacks.protocolFee(), fee);
+        assertEq(stacks.ethSellerFeeBps(), ethBps);
+        assertEq(stacks.erc20SellerFeeBps(), erc20Bps);
+
+        // seller fees are capped
+        vm.expectRevert(InvalidSellerFeeBps.selector);
+        stacks.setProtocolFeeSettings(chris, fee, 501, erc20Bps);
+        vm.expectRevert(InvalidSellerFeeBps.selector);
+        stacks.setProtocolFeeSettings(chris, fee, ethBps, 501);
+        vm.expectRevert(InvalidSellerFeeBps.selector);
+        new TLStacks1155(address(this), address(0), tl, fee, 501, 0);
+    }
+
+    /// @dev test the seller fee on eth drops, on top of the flat protocol fee
+    function test_purchase_sellerFeeEth(uint256 cost, uint256 numberToMint, uint256 bps) public {
+        cost = bound(cost, 0, 10 ether);
+        numberToMint = bound(numberToMint, 1, 10);
+        bps = bound(bps, 0, 500);
+        stacks.setProtocolFeeSettings(tl, fee, bps, 0);
+
+        Drop memory drop =
+            Drop(DropType.REGULAR, nftOwner, 10, 10, 10, address(0), block.timestamp, 0, 0, bytes32(0), 1000, cost, 0);
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 1, drop);
+
+        uint256 totalSale = numberToMint * cost;
+        uint256 sellerFee = totalSale * bps / BASIS;
+        vm.deal(chris, totalSale + numberToMint * fee);
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.prank(chris);
+        stacks.purchase{value: totalSale + numberToMint * fee}(
+            address(nft), 1, chris, numberToMint, 0, emptyProof, address(0), cost, rid
+        );
+
+        assertEq(chris.balance, 0);
+        assertEq(nftOwner.balance, totalSale - sellerFee);
+        assertEq(tl.balance, numberToMint * fee + sellerFee);
+        assertEq(address(stacks).balance, 0);
+    }
+
+    /// @dev test the seller fee on erc20 drops, with no protocol fee charged in eth
+    function test_purchase_sellerFeeERC20(uint256 cost, uint256 numberToMint, uint256 bps) public {
+        cost = bound(cost, 0, 10 ether);
+        numberToMint = bound(numberToMint, 1, 10);
+        bps = bound(bps, 0, 500);
+        stacks.setProtocolFeeSettings(tl, fee, 0, bps);
+
+        Drop memory drop = Drop(
+            DropType.REGULAR, nftOwner, 10, 10, 10, address(coin), block.timestamp, 0, 0, bytes32(0), 1000, cost, 0
+        );
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 1, drop);
+
+        uint256 totalSale = numberToMint * cost;
+        uint256 sellerFee = totalSale * bps / BASIS;
+        vm.startPrank(chris);
+        coin.approve(address(stacks), totalSale);
+        rid = stacks.getDropRound(address(nft), 1);
+        stacks.purchase(address(nft), 1, chris, numberToMint, 0, emptyProof, address(coin), cost, rid);
+        vm.stopPrank();
+
+        assertEq(coin.balanceOf(chris), 100 ether - totalSale);
+        assertEq(chris.balance, 100 ether);
+        assertEq(coin.balanceOf(nftOwner), totalSale - sellerFee);
+        assertEq(coin.balanceOf(tl), sellerFee);
+        assertEq(tl.balance, 0);
+        assertEq(coin.balanceOf(address(stacks)), 0);
+    }
+
+    /// @dev test waiving the seller fee for a drop round
+    function test_waiveSellerFee() public {
+        stacks.setProtocolFeeSettings(tl, fee, 500, 500);
+
+        // waive before the drop is configured
+        assertFalse(stacks.isSellerFeeWaived(address(nft), 1));
+        vm.expectEmit(true, true, true, true);
+        emit SellerFeeWaived(address(nft), 1, 0);
+        stacks.waiveSellerFee(address(nft), 1, 0);
+        assertTrue(stacks.isSellerFeeWaived(address(nft), 1));
+        assertFalse(stacks.isSellerFeeWaived(address(nft), 2));
+
+        Drop memory drop = Drop(
+            DropType.REGULAR, nftOwner, 10, 10, 10, address(0), block.timestamp, 0, 0, bytes32(0), 1000, 1 ether, 0
+        );
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 1, drop);
+
+        // no seller fee while waived
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.prank(chris);
+        stacks.purchase{value: 1 ether + fee}(address(nft), 1, chris, 1, 0, emptyProof, address(0), 1 ether, rid);
+        assertEq(nftOwner.balance, 1 ether);
+        assertEq(tl.balance, fee);
+
+        // closing the drop starts a new round, which resets the waiver
+        vm.startPrank(nftOwner);
+        stacks.closeDrop(address(nft), 1);
+        stacks.configureDrop(address(nft), 1, drop);
+        vm.stopPrank();
+        assertFalse(stacks.isSellerFeeWaived(address(nft), 1));
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.prank(chris);
+        stacks.purchase{value: 1 ether + fee}(address(nft), 1, chris, 1, 0, emptyProof, address(0), 1 ether, rid);
+        assertEq(nftOwner.balance, 1.95 ether);
+        assertEq(tl.balance, 2 * fee + 0.05 ether);
+
+        // waive a live erc20 drop
+        drop.currencyAddress = address(coin);
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 2, drop);
+        stacks.waiveSellerFee(address(nft), 2, 0);
+        vm.startPrank(chris);
+        coin.approve(address(stacks), 2 ether);
+        rid = stacks.getDropRound(address(nft), 2);
+        stacks.purchase(address(nft), 2, chris, 1, 0, emptyProof, address(coin), 1 ether, rid);
+        vm.stopPrank();
+        assertEq(coin.balanceOf(nftOwner), 1 ether);
+        assertEq(coin.balanceOf(tl), 0);
+
+        // reconfiguring after the drop ends starts a new round, which resets the waiver
+        vm.warp(block.timestamp + 1000);
+        drop.startTime = block.timestamp;
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 2, drop);
+        assertFalse(stacks.isSellerFeeWaived(address(nft), 2));
+        rid = stacks.getDropRound(address(nft), 2);
+        vm.prank(chris);
+        stacks.purchase(address(nft), 2, chris, 1, 0, emptyProof, address(coin), 1 ether, rid);
+        assertEq(coin.balanceOf(nftOwner), 1.95 ether);
+        assertEq(coin.balanceOf(tl), 0.05 ether);
+    }
+
+    /// @dev test that a blocklisted protocol fee receiver blocks erc20 purchases until the owner rotates it
+    function test_purchase_sellerFeeBlocklistedReceiver() public {
+        BlocklistERC20 blockCoin = new BlocklistERC20(address(this));
+        stacks.setCurrencyAllowed(address(blockCoin), true);
+        stacks.setProtocolFeeSettings(tl, fee, 0, 500);
+        blockCoin.transfer(chris, 10 ether);
+        blockCoin.setBlocked(tl, true);
+
+        Drop memory drop = Drop(
+            DropType.REGULAR,
+            nftOwner,
+            10,
+            10,
+            10,
+            address(blockCoin),
+            block.timestamp,
+            0,
+            0,
+            bytes32(0),
+            1000,
+            1 ether,
+            0
+        );
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 1, drop);
+
+        vm.prank(chris);
+        blockCoin.approve(address(stacks), 1 ether);
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.prank(chris);
+        vm.expectRevert("blocked");
+        stacks.purchase(address(nft), 1, chris, 1, 0, emptyProof, address(blockCoin), 1 ether, rid);
+
+        // rotating the receiver unblocks purchases
+        stacks.setProtocolFeeSettings(david, fee, 0, 500);
+        vm.prank(chris);
+        stacks.purchase(address(nft), 1, chris, 1, 0, emptyProof, address(blockCoin), 1 ether, rid);
+        assertEq(blockCoin.balanceOf(nftOwner), 0.95 ether);
+        assertEq(blockCoin.balanceOf(david), 0.05 ether);
+    }
+
+    /////////////////////////////////////////////////////////////////////
+    // SUPPLY
+    /////////////////////////////////////////////////////////////////////
+
+    /// @dev test decreasing the drop supply
+    function test_updateDropSupply() public {
+        Drop memory drop =
+            Drop(DropType.REGULAR, nftOwner, 10, 10, 10, address(0), block.timestamp, 0, 0, bytes32(0), 1000, 0, 0);
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 1, drop);
+
+        // mint 3
+        rid = stacks.getDropRound(address(nft), 1);
+        vm.prank(chris);
+        stacks.purchase{value: 3 * fee}(address(nft), 1, chris, 3, 0, emptyProof, address(0), 0, rid);
+
+        // can't increase supply or decrease below the number minted
+        vm.startPrank(nftOwner);
+        vm.expectRevert(InvalidDropSupply.selector);
+        stacks.updateDropSupply(address(nft), 1, 11);
+        vm.expectRevert(InvalidDropSupply.selector);
+        stacks.updateDropSupply(address(nft), 1, 2);
+
+        // decrease the total supply
+        drop.initialSupply = 8;
+        drop.supply = 5;
+        vm.expectEmit(true, true, true, true);
+        emit DropUpdated(address(nft), 1, drop);
+        stacks.updateDropSupply(address(nft), 1, 8);
+        vm.stopPrank();
+        Drop memory rDrop = stacks.getDrop(address(nft), 1);
+        assertEq(rDrop.initialSupply, 8);
+        assertEq(rDrop.supply, 5);
+
+        // can't mint past the new supply
+        vm.prank(chris);
+        vm.expectRevert(CannotMintMoreThanAllowed.selector);
+        stacks.purchase{value: 6 * fee}(address(nft), 1, chris, 6, 0, emptyProof, address(0), 0, rid);
+
+        // a purchase landing before the update doesn't change the new total
+        vm.prank(david);
+        stacks.purchase{value: 2 * fee}(address(nft), 1, david, 2, 0, emptyProof, address(0), 0, rid);
+        vm.prank(nftOwner);
+        stacks.updateDropSupply(address(nft), 1, 6);
+        rDrop = stacks.getDrop(address(nft), 1);
+        assertEq(rDrop.initialSupply, 6);
+        assertEq(rDrop.supply, 1);
+
+        // decreasing to the number minted ends the drop
+        vm.prank(nftOwner);
+        stacks.updateDropSupply(address(nft), 1, 5);
+        rDrop = stacks.getDrop(address(nft), 1);
+        assertEq(rDrop.initialSupply, 5);
+        assertEq(rDrop.supply, 0);
+        assertTrue(stacks.getDropPhase(address(nft), 1) == DropPhase.ENDED);
+        vm.prank(nftOwner);
+        vm.expectRevert(DropUpdateNotAllowed.selector);
+        stacks.updateDropSupply(address(nft), 1, 5);
+        assertEq(nft.balanceOf(chris, 1) + nft.balanceOf(david, 1), 5);
+    }
+
+    /// @dev fuzz decreasing the drop supply
+    function test_updateDropSupply_fuzz(uint256 numberMinted, uint256 newInitialSupply) public {
+        numberMinted = bound(numberMinted, 0, 9);
+        Drop memory drop =
+            Drop(DropType.REGULAR, nftOwner, 10, 10, 10, address(0), block.timestamp, 0, 0, bytes32(0), 1000, 0, 0);
+        vm.prank(nftOwner);
+        stacks.configureDrop(address(nft), 1, drop);
+        if (numberMinted > 0) {
+            rid = stacks.getDropRound(address(nft), 1);
+            vm.prank(chris);
+            stacks.purchase{value: numberMinted * fee}(
+                address(nft), 1, chris, numberMinted, 0, emptyProof, address(0), 0, rid
+            );
+        }
+
+        vm.prank(nftOwner);
+        if (newInitialSupply > 10 || newInitialSupply < numberMinted) {
+            vm.expectRevert(InvalidDropSupply.selector);
+            stacks.updateDropSupply(address(nft), 1, newInitialSupply);
+        } else {
+            stacks.updateDropSupply(address(nft), 1, newInitialSupply);
+            Drop memory rDrop = stacks.getDrop(address(nft), 1);
+            assertEq(rDrop.initialSupply, newInitialSupply);
+            assertEq(rDrop.supply, newInitialSupply - numberMinted);
+            assertEq(rDrop.initialSupply - rDrop.supply, numberMinted);
+        }
     }
 }
